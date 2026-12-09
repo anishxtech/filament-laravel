@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use LogicException;
+use UnitEnum;
 
 trait CanBeAuthorized
 {
@@ -32,8 +33,8 @@ trait CanBeAuthorized
      */
     public function authorize(mixed $abilities, Model | string | array | null $arguments = null): static
     {
-        if ($abilities instanceof BackedEnum) {
-            $abilities = $abilities->value;
+        if ($abilities instanceof UnitEnum) {
+            $abilities = $abilities instanceof BackedEnum ? (string) $abilities->value : $abilities->name;
         }
 
         if (is_string($abilities) || is_array($abilities)) {
@@ -85,6 +86,19 @@ trait CanBeAuthorized
 
     public function isAuthorized(): bool
     {
+        if (! $this->hasTable()) {
+            return $this->resolveIsAuthorized();
+        }
+
+        if (! $this->prepareVisibilityCache()) {
+            return $this->resolveIsAuthorized();
+        }
+
+        return $this->cachedIsAuthorized ??= $this->resolveIsAuthorized();
+    }
+
+    protected function resolveIsAuthorized(): bool
+    {
         if ($this->authorization === null) {
             return $this->getHasActionsLivewire()?->getDefaultActionAuthorizationResponse($this)?->allowed() ?? true;
         }
@@ -129,16 +143,26 @@ trait CanBeAuthorized
         $arguments = $this->parseAuthorizationArguments($this->authorization['arguments'] ?? []);
         $type = $this->authorization['type'] ?? null;
 
+        $firstDeniedResponse = null;
+
         foreach ($abilities as $ability) {
             $response = Gate::inspect($ability, Arr::wrap($arguments));
 
-            if (($type === 'any') && $response->allowed()) {
-                return $response;
+            if ($type === 'any') {
+                if ($response->allowed()) {
+                    return $response;
+                }
+
+                $firstDeniedResponse ??= $response;
             }
 
             if (($type === 'all') && $response->denied()) {
                 return $response;
             }
+        }
+
+        if ($type === 'any') {
+            return $firstDeniedResponse ?? Response::deny();
         }
 
         return Response::allow();
@@ -205,6 +229,19 @@ trait CanBeAuthorized
 
     public function isAuthorizedOrNotHiddenWhenUnauthorized(): bool
     {
+        if (! $this->hasTable()) {
+            return $this->resolveIsAuthorizedOrNotHiddenWhenUnauthorized();
+        }
+
+        if (! $this->prepareVisibilityCache()) {
+            return $this->resolveIsAuthorizedOrNotHiddenWhenUnauthorized();
+        }
+
+        return $this->cachedIsAuthorizedOrNotHiddenWhenUnauthorized ??= $this->resolveIsAuthorizedOrNotHiddenWhenUnauthorized();
+    }
+
+    protected function resolveIsAuthorizedOrNotHiddenWhenUnauthorized(): bool
+    {
         if (! $this->hasAuthorizationTooltip() && ! $this->hasAuthorizationNotification()) {
             return $this->isAuthorized();
         }
@@ -251,5 +288,14 @@ trait CanBeAuthorized
     public function shouldAuthorizeIndividualRecords(): bool
     {
         return filled($this->authorizeIndividualRecords) && ($this->authorizeIndividualRecords !== false);
+    }
+
+    public function hasAuthorization(): bool
+    {
+        return $this->authorization !== null
+            || $this->authorizeIndividualRecords !== null
+            || $this->hasAuthorizationNotification !== false
+            || $this->hasAuthorizationTooltip !== false
+            || $this->authorizationMessage !== null;
     }
 }

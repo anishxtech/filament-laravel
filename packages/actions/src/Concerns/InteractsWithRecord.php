@@ -2,22 +2,33 @@
 
 namespace Filament\Actions\Concerns;
 
+use BackedEnum;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Support\ArrayRecord;
+use Filament\Support\Contracts\HasLabel;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use LogicException;
+use Stringable;
+use UnitEnum;
 
 use function Filament\Support\get_model_label;
 use function Filament\Support\locale_has_pluralization;
+use function Filament\Support\ucwords_for_locale;
 
 trait InteractsWithRecord
 {
     /**
-     * @var Model | class-string<Model> | array<string, mixed> | Closure | null
+     * @var Model | string | array<string, mixed> | Closure | null
      */
     protected Model | string | array | Closure | null $record = null;
+
+    /**
+     * @var array<array{Model | array<string, mixed> | null, Model | array<string, mixed>}>
+     */
+    protected array $recordReplacements = [];
 
     protected ?Closure $resolveRecordUsing = null;
 
@@ -42,6 +53,17 @@ trait InteractsWithRecord
         $this->record = $record;
 
         return $this;
+    }
+
+    /**
+     * @param  Model | array<string, mixed> | null  $originalRecord
+     * @param  Model | array<string, mixed>  $record
+     *
+     * @internal Do not use this method outside the internals of Filament. It is subject to breaking changes in minor and patch releases.
+     */
+    public function replaceRecord(Model | array | null $originalRecord, Model | array $record): void
+    {
+        $this->recordReplacements[] = [$originalRecord, $record];
     }
 
     public function resolveRecordUsing(?Closure $callback): static
@@ -113,6 +135,12 @@ trait InteractsWithRecord
         }
 
         if ($record) {
+            foreach ($this->recordReplacements as [$originalRecord, $replacementRecord]) {
+                if ($record === $originalRecord) {
+                    $record = $replacementRecord;
+                }
+            }
+
             return $this->ensureCorrectRecordType($record);
         }
 
@@ -160,6 +188,19 @@ trait InteractsWithRecord
             $record = null;
         }
 
+        if (is_array($record)) {
+            $originalRecord = $this->record;
+            $this->record = $record;
+
+            try {
+                $title = $this->getCustomRecordTitle();
+            } finally {
+                $this->record = $originalRecord;
+            }
+
+            return filled($title) ? $title : $this->getDefaultRecordTitle();
+        }
+
         if ($record) {
             if (filled($title = $this->getCustomRecordTitle($record))) {
                 return $title;
@@ -170,6 +211,28 @@ trait InteractsWithRecord
             }
         }
 
+        return $this->getDefaultRecordTitle();
+    }
+
+    protected function formatRecordTitle(mixed $title): ?string
+    {
+        if ($title instanceof HasLabel) {
+            $title = $title->getLabel();
+
+            if (($title instanceof Htmlable) && (! $title instanceof Stringable)) {
+                $title = $title->toHtml();
+            }
+        } elseif ($title instanceof BackedEnum) {
+            $title = $title->value;
+        }
+
+        $title = (string) ($title ?? $this->getTable()?->getModelLabel());
+
+        return filled($title) ? $title : $this->getDefaultRecordTitle();
+    }
+
+    protected function getDefaultRecordTitle(): ?string
+    {
         if ($this instanceof Action && filled($title = $this->getHasActionsLivewire()?->getDefaultActionRecordTitle($this))) {
             return $title;
         }
@@ -211,7 +274,7 @@ trait InteractsWithRecord
         );
 
         if (filled($title)) {
-            return $title;
+            return $title instanceof UnitEnum ? $this->formatRecordTitle($title) : $title;
         }
 
         $titleAttribute = $this->getCustomRecordTitleAttribute();
@@ -224,7 +287,9 @@ trait InteractsWithRecord
             $titleAttribute = str_replace('->', '.', $titleAttribute);
         }
 
-        return data_get($record, $titleAttribute);
+        $title = data_get($record, $titleAttribute);
+
+        return $title instanceof UnitEnum ? $this->formatRecordTitle($title) : $title;
     }
 
     public function getRecordTitleAttribute(): ?string
@@ -334,7 +399,7 @@ trait InteractsWithRecord
             return null;
         }
 
-        return Str::ucwords($modelLabel);
+        return ucwords_for_locale($modelLabel);
     }
 
     public function getCustomModelLabel(): ?string
@@ -377,7 +442,7 @@ trait InteractsWithRecord
             return null;
         }
 
-        return Str::ucwords($pluralModelLabel);
+        return ucwords_for_locale($pluralModelLabel);
     }
 
     public function getCustomPluralModelLabel(): ?string

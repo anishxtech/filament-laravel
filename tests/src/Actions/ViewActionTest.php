@@ -2,6 +2,7 @@
 
 use Filament\Actions\Testing\TestAction;
 use Filament\Actions\ViewAction;
+use Filament\Tests\Fixtures\Livewire\ScopedTicketDepartmentsTable;
 use Filament\Tests\Fixtures\Models\Department;
 use Filament\Tests\Fixtures\Models\Ticket;
 use Filament\Tests\Fixtures\Resources\Tickets\Pages\EditTicket;
@@ -51,6 +52,18 @@ it('displays form as disabled in `ViewAction`', function (): void {
         });
 });
 
+it('does not prefill hidden pivot attributes or their related-column collisions', function (bool $isTranslatable): void {
+    $ticket = Ticket::factory()->create();
+    $department = Department::factory()->create();
+    $ticket->departments()->attach($department, ['quantity' => 7, 'price' => 70]);
+
+    expect($department->attributesToArray())->toHaveKey('created_at');
+
+    livewire(ScopedTicketDepartmentsTable::class, ['ticketKey' => $ticket->getKey(), 'hasHiddenPivot' => true, 'isTranslatable' => $isTranslatable])
+        ->mountAction(TestAction::make('view')->table($department))
+        ->assertSchemaStateSet(['quantity' => null, 'pivot_quantity' => null, 'created_at' => null, 'pivot_created_at' => null, 'price' => 70]);
+})->with([false, true]);
+
 it('can view multiple records sequentially', function (): void {
     $ticket = Ticket::factory()->create();
     $department1 = Department::factory()->hasAttached($ticket)->create(['name' => 'Department 1']);
@@ -62,6 +75,15 @@ it('can view multiple records sequentially', function (): void {
         ->unmountAction()
         ->mountAction(TestAction::make(ViewAction::class)->table($department2))
         ->assertSchemaStateSet(['name' => 'Department 2']);
+});
+
+it('does not flag a mounted `ViewAction` for the unsaved changes alert', function (): void {
+    $ticket = Ticket::factory()->create();
+    $department = Department::factory()->hasAttached($ticket)->create();
+
+    livewire(DepartmentsRelationManager::class, ['ownerRecord' => $ticket, 'pageClass' => EditTicket::class])
+        ->mountAction(TestAction::make(ViewAction::class)->table($department))
+        ->assertSet('mountedActions.0.hasUnsavedChangesAlert', false, strict: true);
 });
 
 it('returns `view` from `getDefaultName()`', function (): void {

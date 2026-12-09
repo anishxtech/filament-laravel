@@ -4,7 +4,6 @@ namespace Filament\Tests\Fixtures\Livewire;
 
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
-use Filament\Actions\AttachAction;
 use Filament\Actions\BulkAction;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
@@ -26,6 +25,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Livewire\Component;
 
 class PostsTable extends Component implements HasActions, HasSchemas, Tables\Contracts\HasTable
@@ -33,6 +33,11 @@ class PostsTable extends Component implements HasActions, HasSchemas, Tables\Con
     use InteractsWithActions;
     use InteractsWithSchemas;
     use Tables\Concerns\InteractsWithTable;
+
+    /**
+     * @var array<int>
+     */
+    public static array $authorizedRecordKeys = [];
 
     public function table(Table $table): Table
     {
@@ -51,6 +56,7 @@ class PostsTable extends Component implements HasActions, HasSchemas, Tables\Con
                 Tables\Grouping\Group::make('author.setting.language.name'),
                 Tables\Grouping\Group::make('author.company.name'),
                 Tables\Grouping\Group::make('team.company.name'),
+                Tables\Grouping\Group::make('activeAuthor.name'),
             ])
             ->columns([
                 Tables\Columns\TextColumn::make('title')
@@ -172,6 +178,8 @@ class PostsTable extends Component implements HasActions, HasSchemas, Tables\Con
                 Tables\Columns\TextColumn::make('toggleable_column')
                     ->state('Toggleable column state')
                     ->toggleable(isToggledHiddenByDefault: true),
+                Tables\Columns\TextColumn::make('rating_and_title')
+                    ->sortable(['rating', 'title']),
             ])
             ->filters([
                 Tables\Filters\Filter::make('is_published')
@@ -217,12 +225,6 @@ class PostsTable extends Component implements HasActions, HasSchemas, Tables\Con
                 Action::make('enabled'),
                 Action::make('disabled')
                     ->disabled(),
-                ActionGroup::make([
-                    Action::make('groupedWithVisibleGroupCondition'),
-                ])->visible(fn (?Model $record): bool => $record !== null),
-                ActionGroup::make([
-                    Action::make('groupedWithHiddenGroupCondition'),
-                ])->hidden(fn (?Model $record): bool => $record !== null),
                 Action::make('hasIcon')
                     ->icon(Heroicon::PencilSquare),
                 Action::make('hasLabel')
@@ -237,16 +239,20 @@ class PostsTable extends Component implements HasActions, HasSchemas, Tables\Con
                     ->url('https://filamentphp.com', true),
                 Action::make('urlNotInNewTab')
                     ->url('https://filamentphp.com'),
-                AttachAction::make(),
-                AttachAction::make('attachMultiple')
-                    ->multiple(),
             ])
             ->recordActions([
+                ActionGroup::make([
+                    Action::make('groupedWithVisibleGroupCondition'),
+                ])->visible(fn (?Model $record): bool => $record !== null),
+                ActionGroup::make([
+                    Action::make('groupedWithHiddenGroupCondition'),
+                ])->hidden(fn (?Model $record): bool => $record !== null),
                 EditAction::make(),
                 DeleteAction::make(),
                 ForceDeleteAction::make(),
                 RestoreAction::make(),
                 ReplicateAction::make()
+                    ->excludeAttributes(['location'])
                     ->mutateRecordDataUsing(function (array $data): array {
                         $data['title'] .= ' (Copy)';
 
@@ -400,6 +406,9 @@ class PostsTable extends Component implements HasActions, HasSchemas, Tables\Con
                     ->color('primary'),
                 BulkAction::make('exists'),
                 BulkAction::make('existsInOrder'),
+                BulkAction::make('individuallyAuthorized')
+                    ->authorizeIndividualRecords(fn (Post $record) => in_array($record->getKey(), static::$authorizedRecordKeys, true))
+                    ->action(fn (Collection $records) => $this->dispatch('individually-authorized-processed', keys: $records->pluck('id')->all())),
             ])
             ->emptyStateActions([
                 Action::make('emptyExists'),

@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Post;
 use App\Models\User;
+use App\Support\DemoData;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
@@ -199,6 +200,41 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                         $record->save();
                     })
                     ->visible(fn (Post $record): bool => $record->is_featured),
+            ])
+            ->bulkActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
+                ]),
+            ]);
+    }
+
+    public function loadingSkeleton(Table $table): Table
+    {
+        return $this->usersTable($table)
+            ->heading('Team members')
+            ->description('Manage your team and their account access.')
+            ->loadingSkeleton()
+            ->columns([
+                ImageColumn::make('avatar')
+                    ->circular(),
+                TextColumn::make('name')
+                    ->description(fn (User $record): string => $record->email)
+                    ->searchable()
+                    ->sortable(),
+                TextColumn::make('job')
+                    ->label('Role')
+                    ->badge(),
+                IconColumn::make('email_verified_at')
+                    ->label('Verified')
+                    ->boolean()
+                    ->getStateUsing(fn (User $record): bool => filled($record->email_verified_at)),
+                TextColumn::make('phone')
+                    ->label('Phone'),
+            ])
+            ->actions([
+                Action::make('view')
+                    ->icon(Heroicon::OutlinedEye)
+                    ->iconButton(),
             ])
             ->bulkActions([
                 BulkActionGroup::make([
@@ -727,7 +763,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 TextColumn::make('email')
                     ->copyable()
                     ->copyMessage('Email address copied')
-                    ->copyMessageDuration(1500),
+                    ->copyMessageDuration(30000),
             ]);
     }
 
@@ -1109,7 +1145,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 ImageColumn::make('colleagues')
                     ->circular()
                     ->stacked()
-                    ->overlap(2),
+                    ->overlap(4),
             ]);
     }
 
@@ -1156,7 +1192,9 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                     })
                     ->copyable()
                     ->copyMessage('Color code copied')
-                    ->copyMessageDuration(1500),
+                    // Long enough that the message cannot expire before the
+                    // screenshot is captured on a busy machine.
+                    ->copyMessageDuration(30000),
             ]);
     }
 
@@ -1324,7 +1362,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
         return $this->filtersTable($table)
             ->filters([
                 Filter::make('created_at')
-                    ->schema([
+                    ->form([
                         DatePicker::make('created_from'),
                         DatePicker::make('created_until'),
                     ]),
@@ -1352,7 +1390,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 SelectFilter::make('status'),
                 SelectFilter::make('author'),
                 Filter::make('created_at')
-                    ->schema([
+                    ->form([
                         DatePicker::make('created_from'),
                         DatePicker::make('created_until'),
                     ])
@@ -1369,7 +1407,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 SelectFilter::make('status'),
                 SelectFilter::make('author'),
                 Filter::make('created_at')
-                    ->schema([
+                    ->form([
                         DatePicker::make('created_from'),
                         DatePicker::make('created_until'),
                     ])
@@ -1386,7 +1424,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 SelectFilter::make('status'),
                 SelectFilter::make('author'),
                 Filter::make('created_at')
-                    ->schema([
+                    ->form([
                         DatePicker::make('created_from'),
                         DatePicker::make('created_until'),
                     ])
@@ -1527,6 +1565,30 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                             ]),
                         DateConstraint::make('created_at'),
                     ]),
+            ], layout: FiltersLayout::AboveContent);
+    }
+
+    public function filtersQueryBuilderGrouped(Table $table): Table
+    {
+        return $this->filtersTable($table)
+            ->filters([
+                QueryBuilder::make()
+                    ->constraints([
+                        'Content' => [
+                            TextConstraint::make('title'),
+                            BooleanConstraint::make('is_featured'),
+                        ],
+                        'Publishing' => [
+                            SelectConstraint::make('status')
+                                ->options([
+                                    'draft' => 'Draft',
+                                    'reviewing' => 'Reviewing',
+                                    'published' => 'Published',
+                                ]),
+                            DateConstraint::make('created_at'),
+                        ],
+                    ])
+                    ->constraintPickerColumns(3),
             ], layout: FiltersLayout::AboveContent);
     }
 
@@ -2330,6 +2392,22 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
     {
         User::truncate();
         Post::truncate();
+
+        $authorIds = collect([
+            'Dan Harrin' => 'dan@filamentphp.com',
+            'Ryan Chandler' => 'ryan@filamentphp.com',
+            'Zep Fietje' => 'zep@filamentphp.com',
+            'Dennis Koch' => 'dennis@filamentphp.com',
+            'Adam Weston' => 'adam@filamentphp.com',
+        ])->map(fn (string $email, string $name): int => User::query()->insertGetId([
+            'name' => $name,
+            'email' => $email,
+            'email_verified_at' => '2023-08-01 11:30:00',
+            'password' => 'password',
+            'created_at' => '2023-08-01 11:30:00',
+            'updated_at' => '2023-08-01 11:30:00',
+        ]))->values()->all();
+
         Post::insert([
             [
                 'title' => 'What is Filament?',
@@ -2337,7 +2415,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 'description' => 'Find out what Filament is and how it can help you build your next project.',
                 'is_featured' => true,
                 'status' => 'published',
-                'author_id' => User::factory()->create(['name' => 'Dan Harrin'])->id,
+                'author_id' => $authorIds[0],
                 'rating' => 8.1,
                 'created_at' => '2025-02-10 09:15:00',
                 'updated_at' => '2025-02-10 09:15:00',
@@ -2348,7 +2426,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 'description' => 'Discover the top 5 best features of Filament and how they can help you build your next project.',
                 'is_featured' => false,
                 'status' => 'reviewing',
-                'author_id' => User::factory()->create(['name' => 'Ryan Chandler'])->id,
+                'author_id' => $authorIds[1],
                 'rating' => 9.3,
                 'created_at' => '2025-02-14 14:30:00',
                 'updated_at' => '2025-02-14 14:30:00',
@@ -2359,7 +2437,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 'description' => 'Learn how to build a great Filament plugin and get it featured in the official plugin directory.',
                 'is_featured' => true,
                 'status' => 'draft',
-                'author_id' => User::factory()->create(['name' => 'Zep Fietje'])->id,
+                'author_id' => $authorIds[2],
                 'rating' => 9.7,
                 'created_at' => '2025-02-18 11:00:00',
                 'updated_at' => '2025-02-18 11:00:00',
@@ -2370,7 +2448,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 'description' => 'Learn how to customize Filament\'s UI with a theme and make it your own.',
                 'is_featured' => false,
                 'status' => 'reviewing',
-                'author_id' => User::factory()->create(['name' => 'Dennis Koch'])->id,
+                'author_id' => $authorIds[3],
                 'rating' => 9.5,
                 'created_at' => '2025-02-22 16:45:00',
                 'updated_at' => '2025-02-22 16:45:00',
@@ -2381,7 +2459,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 'description' => 'Discover the latest Filament plugins that were released in August.',
                 'is_featured' => false,
                 'status' => 'published',
-                'author_id' => User::factory()->create(['name' => 'Adam Weston'])->id,
+                'author_id' => $authorIds[4],
                 'rating' => 8.4,
                 'created_at' => '2025-02-28 10:20:00',
                 'updated_at' => '2025-02-28 10:20:00',
@@ -2389,7 +2467,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
         ]);
 
         if ($hasSeededPosts) {
-            Post::factory()->count(45)->create();
+            Post::insert(DemoData::posts($authorIds));
         }
 
         return $table
@@ -2492,7 +2570,7 @@ class TablesDemo extends Component implements HasActions, HasSchemas, HasTable
                 ]),
             ],
         ]);
-        User::factory()->count(45)->create();
+        User::insert(DemoData::users());
 
         return $table
             ->query(User::query())

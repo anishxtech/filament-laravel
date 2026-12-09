@@ -2,12 +2,18 @@
 
 use Filament\Actions\EditAction;
 use Filament\Actions\Testing\TestAction;
+use Filament\Forms\Components\TextInput;
+use Filament\Tests\Fixtures\Livewire\ScopedTicketDepartmentsTable;
 use Filament\Tests\Fixtures\Models\Department;
+use Filament\Tests\Fixtures\Models\HiddenDepartmentTicket;
+use Filament\Tests\Fixtures\Models\Post;
 use Filament\Tests\Fixtures\Models\Ticket;
+use Filament\Tests\Fixtures\Resources\Posts\Pages\EditPost;
 use Filament\Tests\Fixtures\Resources\Tickets\Pages\EditTicket;
 use Filament\Tests\Fixtures\Resources\Tickets\RelationManagers\DepartmentsRelationManager;
 use Filament\Tests\Panels\Resources\TestCase;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 
@@ -39,6 +45,46 @@ it('can fill form with record data in `EditAction`', function (): void {
         ->assertSchemaStateSet([
             'name' => 'Original Name',
         ]);
+});
+
+it('does not prefill hidden pivot attributes but saves explicitly submitted values', function (bool $isTranslatable): void {
+    $ticket = Ticket::factory()->create();
+    $department = Department::factory()->create();
+    $ticket->departments()->attach($department, ['quantity' => 7, 'price' => 70]);
+    $savedValues = [];
+    HiddenDepartmentTicket::saving(static function (HiddenDepartmentTicket $pivot) use (&$savedValues): void {
+        $savedValues[] = [$pivot->quantity, $pivot->price];
+    });
+
+    $component = livewire(ScopedTicketDepartmentsTable::class, ['ticketKey' => $ticket->getKey(), 'hasHiddenPivot' => true, 'isTranslatable' => $isTranslatable])
+        ->mountAction(TestAction::make('edit')->table($department))
+        ->assertSchemaStateSet(['quantity' => null, 'pivot_quantity' => null, 'created_at' => null, 'pivot_created_at' => null, 'price' => 70]);
+
+    $component->fillForm(['quantity' => 9, 'price' => 99])->callMountedAction()->assertHasNoErrors();
+
+    expect($ticket->departments()->first()->pivot->quantity)->toBe(9)
+        ->and($ticket->departments()->first()->pivot->price)->toBe(99)
+        ->and($savedValues)->toBe([[9, 99]]);
+})->with([false, true]);
+
+it('does not save a pivot when submitted schema state contains no pivot fields', function (): void {
+    $ticket = Ticket::factory()->create();
+    $department = Department::factory()->create();
+    $ticket->departments()->attach($department, ['quantity' => 7, 'price' => 70]);
+    $pivotSaves = 0;
+    HiddenDepartmentTicket::saving(static function () use (&$pivotSaves): void {
+        $pivotSaves++;
+    });
+
+    livewire(ScopedTicketDepartmentsTable::class, ['ticketKey' => $ticket->getKey(), 'hasHiddenPivot' => true, 'hasPivotFields' => false])
+        ->mountAction(TestAction::make('edit')->table($department))
+        ->fillForm(['name' => 'Renamed'])
+        ->callMountedAction()
+        ->assertHasNoErrors();
+
+    expect($department->fresh()->name)->toBe('Renamed')
+        ->and($ticket->departments()->first()->pivot->quantity)->toBe(7)
+        ->and($pivotSaves)->toBe(0);
 });
 
 it('can validate form data in `EditAction`', function (): void {
@@ -85,7 +131,8 @@ it('does not update record when `EditAction` is cancelled', function (): void {
         ->fillForm([
             'name' => 'Changed Name',
         ])
-        ->assertActionMounted(TestAction::make(EditAction::class)->table($department));
+        ->unmountAction()
+        ->assertActionNotMounted();
 
     expect($department->refresh()->name)->toBe('Original Name');
 });
@@ -130,6 +177,25 @@ it('has `edit` as default name', function (): void {
     expect(EditAction::getDefaultName())->toBe('edit');
 });
 
+it('does not keep attributes on the record that were not saved by `EditAction`', function (Closure $rejectUpdate): void {
+    $post = Post::factory()->create(['title' => 'Original title']);
+
+    Post::updating($rejectUpdate);
+
+    $page = livewire(EditPostWithEditAction::class, ['record' => $post->getKey()])
+        ->callAction(EditAction::class, [
+            'title' => 'Rejected title',
+        ]);
+
+    expect($page->instance()->getRecord())
+        ->title->toBe('Original title')
+        ->isDirty()->toBeFalse()
+        ->and($post->refresh()->title)->toBe('Original title');
+})->with([
+    'model event throws a validation exception' => static fn () => throw ValidationException::withMessages(['mountedActions.0.data.title' => 'Rejected.']),
+    'model event cancels the update' => static fn (): bool => false,
+]);
+
 it('preserves original record when `EditAction` is cancelled after filling form', function (): void {
     $ticket = Ticket::factory()->create();
     $department = Department::factory()->hasAttached($ticket)->create(['name' => 'Do Not Change']);
@@ -138,7 +204,9 @@ it('preserves original record when `EditAction` is cancelled after filling form'
         ->mountAction(TestAction::make(EditAction::class)->table($department))
         ->fillForm([
             'name' => 'Attempted Change',
-        ]);
+        ])
+        ->unmountAction()
+        ->assertActionNotMounted();
 
     expect($department->refresh()->name)->toBe('Do Not Change');
 });
@@ -148,3 +216,16 @@ it('returns fluent `$this` from `using()`', function (): void {
 
     expect($action->using(static fn () => null))->toBe($action);
 });
+
+class EditPostWithEditAction extends EditPost
+{
+    protected function getHeaderActions(): array
+    {
+        return [
+            EditAction::make()
+                ->schema([
+                    TextInput::make('title'),
+                ]),
+        ];
+    }
+}

@@ -7,6 +7,8 @@ use Filament\Actions\Contracts\HasActions;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
+use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Tests\Fixtures\Models\Blog\Category;
 use Illuminate\Contracts\View\View;
 use Livewire\Component;
@@ -18,11 +20,15 @@ class CreateCategory extends Component implements HasActions, HasSchemas
 
     public ?array $data = [];
 
+    protected bool $hasCreatedRecord = false;
+
+    #[Unexposed]
     public function mount(): void
     {
         $this->form->fill();
     }
 
+    #[Unexposed]
     public function form(Schema $schema): Schema
     {
         return $schema
@@ -33,15 +39,24 @@ class CreateCategory extends Component implements HasActions, HasSchemas
             ->model(Category::class);
     }
 
+    #[Exposed]
     public function create(): void
     {
+        // After a record is created, the form is bound to it, so another call in the same request must not run.
+        if ($this->hasCreatedRecord) {
+            return;
+        }
+
         $data = $this->form->getState();
 
         $record = Category::create($data);
 
+        $this->hasCreatedRecord = true;
+
         $this->form->model($record)->saveRelationships();
     }
 
+    #[Unexposed]
     public function render(): View
     {
         return view('livewire.blog.create-category');

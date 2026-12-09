@@ -6,6 +6,7 @@ use Filament\Tests\Fixtures\Livewire\Livewire;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\TestCase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 
@@ -15,214 +16,200 @@ beforeEach(function (): void {
     Artisan::call('filament:assets');
 });
 
-it('can trim whitespace from TagsInput array values', function (mixed $input, mixed $expected): void {
-    livewire(TestComponentWithTagsInputTrim::class)
-        ->fillForm(['tags' => $input])
-        ->call('save')
-        ->assertSet('data.tags', $expected);
-})->with([
-    [['  tag1  ', '  tag2  ', 'tag3'], ['tag1', 'tag2', 'tag3']],
-    [['tag1', 'tag2', 'tag3'], ['tag1', 'tag2', 'tag3']],
-    [null, null],
-    [[], []],
-    [['  tag1  ', 123, '  tag2  '], ['tag1', 123, 'tag2']],
-    [["\t tag1 \n", "\n tag2 \t"], ['tag1', 'tag2']],
-    [['　tag1　', '　tag2　'], ['tag1', 'tag2']],
-    [[" \t　tag1　\n ", "　 tag2\t "], ['tag1', 'tag2']],
-    [['   ', "\t\n　"], ['', '']],
-    [['  tag1  ', null, true, '　tag2　'], ['tag1', null, true, 'tag2']],
-]);
+describe('`separator()`', function (): void {
+    it('uses `","` when calling `separator()` without an argument', function (): void {
+        $input = TagsInput::make('tags')
+            ->separator();
 
-it('can strip characters from TagsInput array values', function (mixed $input, mixed $expected): void {
-    livewire(TestComponentWithTagsInputStripCharacters::class)
-        ->fillForm(['tags' => $input])
-        ->call('save')
-        ->assertSet('data.tags', $expected);
-})->with([
-    [['tag,1', 'tag.2', 'tag3'], ['tag1', 'tag2', 'tag3']],
-    [['tag1', 'tag2', 'tag3'], ['tag1', 'tag2', 'tag3']],
-    [null, null],
-    [[], []],
-]);
-
-class TestComponentWithTagsInputTrim extends Livewire
-{
-    public $data = [];
-
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                TagsInput::make('tags')
-                    ->trim(),
-            ])
-            ->statePath('data');
-    }
-
-    public function save(): void
-    {
-        $this->data = $this->form->getState();
-    }
-}
-
-class TestComponentWithTagsInputStripCharacters extends Livewire
-{
-    public $data = [];
-
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                TagsInput::make('tags')
-                    ->stripCharacters([',', '.']),
-            ])
-            ->statePath('data');
-    }
-
-    public function save(): void
-    {
-        $this->data = $this->form->getState();
-    }
-}
-
-it('can set `separator()`', function (): void {
-    $input = TagsInput::make('tags');
-
-    expect($input->getSeparator())->toBeNull();
-
-    $input->separator(',');
-
-    expect($input->getSeparator())->toBe(',');
-});
-
-it('can set `splitKeys()`', function (): void {
-    $input = TagsInput::make('tags')
-        ->splitKeys(['Tab', ',']);
-
-    expect($input->getSplitKeys())->toBe(['Tab', ',']);
-});
-
-it('can set `suggestions()`', function (): void {
-    $input = TagsInput::make('tags')
-        ->suggestions(['PHP', 'Laravel', 'Filament']);
-
-    expect($input->getSuggestions())->toBe(['PHP', 'Laravel', 'Filament']);
-});
-
-it('can set `reorderable()`', function (): void {
-    $input = TagsInput::make('tags');
-
-    expect($input->isReorderable())->toBeFalse();
-
-    $input->reorderable();
-
-    expect($input->isReorderable())->toBeTrue();
-});
-
-it('can set `tagPrefix()`', function (): void {
-    $input = TagsInput::make('tags');
-
-    expect($input->getTagPrefix())->toBeNull();
-
-    $input->tagPrefix('#');
-
-    expect($input->getTagPrefix())->toBe('#');
-});
-
-it('can set `tagSuffix()`', function (): void {
-    $input = TagsInput::make('tags');
-
-    expect($input->getTagSuffix())->toBeNull();
-
-    $input->tagSuffix('!');
-
-    expect($input->getTagSuffix())->toBe('!');
-});
-
-it('defaults `getSplitKeys()` to empty array', function (): void {
-    $input = TagsInput::make('tags');
-
-    expect($input->getSplitKeys())->toBe([]);
-});
-
-it('defaults `getSuggestions()` to empty array', function (): void {
-    $input = TagsInput::make('tags');
-
-    expect($input->getSuggestions())->toBe([]);
-});
-
-it('uses `","` as default separator when called without argument', function (): void {
-    $input = TagsInput::make('tags')
-        ->separator();
-
-    expect($input->getSeparator())->toBe(',');
-});
-
-it('can set `separator()` with a `Closure`', function (): void {
-    $input = TagsInput::make('tags')
-        ->separator(static fn (): string => ';');
-
-    expect($input->getSeparator())->toBe(';');
-});
-
-it('can set `splitKeys()` with a `Closure`', function (): void {
-    $input = TagsInput::make('tags')
-        ->splitKeys(static fn (): array => ['Enter', 'Tab']);
-
-    expect($input->getSplitKeys())->toBe(['Enter', 'Tab']);
-});
-
-it('can set `suggestions()` with a `Closure`', function (): void {
-    $input = TagsInput::make('tags')
-        ->suggestions(static fn (): array => ['A', 'B', 'C']);
-
-    expect($input->getSuggestions())->toBe(['A', 'B', 'C']);
-});
-
-it('can set `suggestions()` with an `Arrayable`', function (): void {
-    $input = TagsInput::make('tags')
-        ->suggestions(collect(['X', 'Y', 'Z']));
-
-    expect($input->getSuggestions())->toBe(['X', 'Y', 'Z']);
-});
-
-it('can set `tagPrefix()` with a `Closure`', function (): void {
-    $input = TagsInput::make('tags')
-        ->tagPrefix(static fn (): string => '@');
-
-    expect($input->getTagPrefix())->toBe('@');
-});
-
-it('can set `tagSuffix()` with a `Closure`', function (): void {
-    $input = TagsInput::make('tags')
-        ->tagSuffix(static fn (): string => '…');
-
-    expect($input->getTagSuffix())->toBe('…');
-});
-
-it('can set `reorderable()` with a `Closure`', function (): void {
-    $input = TagsInput::make('tags')
-        ->reorderable(static fn (): bool => true);
-
-    expect($input->isReorderable())->toBeTrue();
-});
-
-it('can clear `separator()` with `null`', function (): void {
-    $input = TagsInput::make('tags')
-        ->separator(',')
-        ->separator(null);
-
-    expect($input->getSeparator())->toBeNull();
-});
-
-describe('`afterStateHydrated` closure', function (): void {
-    it('keeps array state as-is', function (): void {
-        livewire(TagsInputWithSeparator::class)
-            ->fillForm(['tags' => ['one', 'two']])
-            ->assertSchemaStateSet(['tags' => ['one', 'two']]);
+        expect($input->getSeparator())->toBe(',');
     });
 
-    it('splits string state by separator during hydration', function (): void {
+    it('can set `separator()`', function (): void {
+        $input = TagsInput::make('tags');
+
+        expect($input->getSeparator())->toBeNull();
+
+        $input->separator(',');
+
+        expect($input->getSeparator())->toBe(',');
+    });
+
+    it('can set `separator()` with a `Closure`', function (): void {
+        $input = TagsInput::make('tags')
+            ->separator(static fn (): string => ';');
+
+        expect($input->getSeparator())->toBe(';');
+    });
+
+    it('can clear `separator()` with `null`', function (): void {
+        $input = TagsInput::make('tags')
+            ->separator(',')
+            ->separator(null);
+
+        expect($input->getSeparator())->toBeNull();
+    });
+});
+
+describe('`splitKeys()`', function (): void {
+    it('defaults `getSplitKeys()` to empty array', function (): void {
+        $input = TagsInput::make('tags');
+
+        expect($input->getSplitKeys())->toBe([]);
+    });
+
+    it('can set `splitKeys()`', function (): void {
+        $input = TagsInput::make('tags')
+            ->splitKeys(['Tab', ',']);
+
+        expect($input->getSplitKeys())->toBe(['Tab', ',']);
+    });
+
+    it('can set `splitKeys()` with a `Closure`', function (): void {
+        $input = TagsInput::make('tags')
+            ->splitKeys(static fn (): array => ['Enter', 'Tab']);
+
+        expect($input->getSplitKeys())->toBe(['Enter', 'Tab']);
+    });
+});
+
+describe('`suggestions()`', function (): void {
+    it('defaults `getSuggestions()` to empty array', function (): void {
+        $input = TagsInput::make('tags');
+
+        expect($input->getSuggestions())->toBe([]);
+    });
+
+    it('can set `suggestions()`', function (): void {
+        $input = TagsInput::make('tags')
+            ->suggestions(['PHP', 'Laravel', 'Filament']);
+
+        expect($input->getSuggestions())->toBe(['PHP', 'Laravel', 'Filament']);
+    });
+
+    it('can set `suggestions()` with an `Arrayable`', function (): void {
+        $input = TagsInput::make('tags')
+            ->suggestions(collect(['X', 'Y', 'Z']));
+
+        expect($input->getSuggestions())->toBe(['X', 'Y', 'Z']);
+    });
+
+    it('can set `suggestions()` with a `Closure`', function (): void {
+        $input = TagsInput::make('tags')
+            ->suggestions(static fn (): array => ['A', 'B', 'C']);
+
+        expect($input->getSuggestions())->toBe(['A', 'B', 'C']);
+    });
+});
+
+describe('`reorderable()`', function (): void {
+    it('can set `reorderable()`', function (): void {
+        $input = TagsInput::make('tags');
+
+        expect($input->isReorderable())->toBeFalse();
+
+        $input->reorderable();
+
+        expect($input->isReorderable())->toBeTrue();
+    });
+
+    it('can set `reorderable()` with a `Closure`', function (): void {
+        $input = TagsInput::make('tags')
+            ->reorderable(static fn (): bool => true);
+
+        expect($input->isReorderable())->toBeTrue();
+    });
+});
+
+describe('`tagPrefix()`', function (): void {
+    it('can set `tagPrefix()`', function (): void {
+        $input = TagsInput::make('tags');
+
+        expect($input->getTagPrefix())->toBeNull();
+
+        $input->tagPrefix('#');
+
+        expect($input->getTagPrefix())->toBe('#');
+    });
+
+    it('can set `tagPrefix()` with a `Closure`', function (): void {
+        $input = TagsInput::make('tags')
+            ->tagPrefix(static fn (): string => '@');
+
+        expect($input->getTagPrefix())->toBe('@');
+    });
+});
+
+describe('`tagSuffix()`', function (): void {
+    it('can set `tagSuffix()`', function (): void {
+        $input = TagsInput::make('tags');
+
+        expect($input->getTagSuffix())->toBeNull();
+
+        $input->tagSuffix('!');
+
+        expect($input->getTagSuffix())->toBe('!');
+    });
+
+    it('can set `tagSuffix()` with a `Closure`', function (): void {
+        $input = TagsInput::make('tags')
+            ->tagSuffix(static fn (): string => '…');
+
+        expect($input->getTagSuffix())->toBe('…');
+    });
+});
+
+describe('state hydration', function (): void {
+    it('splits serialized tags before evaluating `trim()` conditions', function (string $state, string $separator, array $rawTags, array $trimmedTags, string $submitted): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                $field = TagsInput::make('tags')
+                    ->separator($separator)
+                    ->trim(static fn (array $state): bool => count($state) > 0),
+            ])
+            ->fill(['tags' => $state]);
+
+        expect($schema->getRawState()['tags'])->toBe($rawTags)
+            ->and($field->getState())->toBe($trimmedTags)
+            ->and($schema->getState()['tags'])->toBe($submitted);
+    })->with([
+        [' | alpha | ', ' | ', ['alpha'], ['alpha'], 'alpha'],
+        [' alpha , beta ', ',', [' alpha ', ' beta '], ['alpha', 'beta'], 'alpha,beta'],
+    ]);
+
+    it('keeps array state as-is, including blank values', function (): void {
+        $livewire = Livewire::make();
+        $state = [1 => '', 3 => ' ', 5 => '0', 7 => 'one'];
+
+        Schema::make($livewire)
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')->separator(','),
+            ])
+            ->fill(['tags' => $state]);
+
+        expect($livewire->data['tags'])->toBe($state);
+    });
+
+    it('splits string state by separator and removes blank tags during hydration', function (string $state, string $separator, array $expected): void {
+        $livewire = Livewire::make();
+
+        Schema::make($livewire)
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')->separator($separator),
+            ])
+            ->fill(['tags' => $state]);
+
+        expect($livewire->data['tags'])->toBe($expected);
+    })->with([
+        'repeated, leading, and trailing separators preserve `0`' => [',alpha,,0,beta,', ',', ['alpha', '0', 'beta']],
+        'whitespace-only tags are blank without trimming nonblank tags' => [" alpha , ,\t\n, 0 , beta ", ',', [' alpha ', ' 0 ', ' beta ']],
+        'custom multi-character separator is treated literally' => ['||alpha||||0||beta||', '||', ['alpha', '0', 'beta']],
+        'separator regex characters are treated literally' => ['.*alpha.*.*0.*beta.*', '.*', ['alpha', '0', 'beta']],
+    ]);
+
+    it('sets empty array when string state is blank with separator', function (?string $state): void {
         $livewire = Livewire::make();
 
         Schema::make($livewire)
@@ -230,23 +217,15 @@ describe('`afterStateHydrated` closure', function (): void {
             ->components([
                 TagsInput::make('tags')->separator(','),
             ])
-            ->fill(['tags' => 'one,two,three']);
-
-        expect($livewire->data['tags'])->toBe(['one', 'two', 'three']);
-    });
-
-    it('sets empty array when string state is blank with separator', function (): void {
-        $livewire = Livewire::make();
-
-        Schema::make($livewire)
-            ->statePath('data')
-            ->components([
-                TagsInput::make('tags')->separator(','),
-            ])
-            ->fill(['tags' => '']);
+            ->fill(['tags' => $state]);
 
         expect($livewire->data['tags'])->toBe([]);
-    });
+    })->with([
+        'null' => [null],
+        'empty string' => [''],
+        'whitespace-only string' => [" \t\n"],
+        'separators only' => [',,,'],
+    ]);
 
     it('sets empty array when no separator and state is string', function (): void {
         $livewire = Livewire::make();
@@ -262,31 +241,168 @@ describe('`afterStateHydrated` closure', function (): void {
     });
 });
 
-describe('`dehydrateStateUsing` closure', function (): void {
-    it('joins array state with separator when set', function (): void {
-        livewire(TagsInputWithSeparator::class)
-            ->fillForm(['tags' => ['one', 'two', 'three']])
-            ->assertSchemaStateSet(function (array $state): array {
-                // The state in the form is the array, but dehydration
-                // will join it with the separator when getState() is called
-                expect($state['tags'])->toBe(['one', 'two', 'three']);
+describe('validation', function (): void {
+    it('accepts arrays and optional empty state', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make()->data(['tags' => $state]))
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')->nestedRecursiveRules(['string', 'in:one,two']),
+            ]);
 
-                return [];
-            });
+        expect($schema->validate())->toBe(['data' => ['tags' => $state]]);
+    })->with([[['one', 'two']], [[]], [null], ['']]);
+
+    it('validates each tag with `nestedRecursiveRules()`', function (array $state, string $invalidStatePath): void {
+        $schema = Schema::make(Livewire::make()->data(['tags' => $state]))
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')->nestedRecursiveRules(['in:one,two']),
+            ]);
+
+        try {
+            $schema->validate();
+        } catch (ValidationException $exception) {
+            expect($exception->validator->failed())->toBe([$invalidStatePath => ['In' => ['one', 'two']]]);
+
+            return;
+        }
+
+        $this->fail('Invalid tag passed nested validation.');
+    })->with([
+        [['invalid', 'two'], 'data.tags.0'],
+        [['one', 'invalid'], 'data.tags.1'],
+    ]);
+
+    it('rejects non-array state', function (mixed $state, ?string $separator): void {
+        $schema = Schema::make(Livewire::make()->data(['tags' => $state]))
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')->separator($separator),
+            ]);
+
+        try {
+            $schema->validate();
+        } catch (ValidationException $exception) {
+            expect($exception->validator->failed()['data.tags'])->toHaveKey('Array');
+
+            return;
+        }
+
+        $this->fail('Non-array tags input state passed validation.');
+    })->with(['one', '["one"]', 7, true, false])
+        ->with([null, ',']);
+});
+
+describe('state dehydration', function (): void {
+    it('validates hydrated arrays before dehydrating with `separator()`', function (?string $state, string $separator, array $hydratedState, string $dehydratedState): void {
+        $schema = Schema::make($livewire = Livewire::make())
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')
+                    ->separator($separator)
+                    ->nestedRecursiveRules(['in:one,two']),
+            ])
+            ->fill(['tags' => $state]);
+
+        expect($livewire->getData())->toBe(['tags' => $hydratedState])
+            ->and($schema->validate())->toBe(['data' => ['tags' => $hydratedState]])
+            ->and($schema->getState())->toBe(['tags' => $dehydratedState]);
+    })->with([
+        ['one,two', ',', ['one', 'two'], 'one,two'],
+        ['two | one', ' | ', ['two', 'one'], 'two | one'],
+        ['', ',', [], ''],
+        [null, ',', [], ''],
+    ]);
+
+    it('joins array values without trimming the separator or filtering blanks', function (array $state, string $separator, string $expected, bool $shouldTrim = false): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')->trim($shouldTrim)->separator($separator),
+            ])
+            ->fill(['tags' => $state]);
+
+        expect($schema->getState())->toBe(['tags' => $expected]);
+    })->with([
+        'empty state' => [[], ',', ''],
+        'blank and `0` array values' => [['alpha', '', '0', ''], ',', 'alpha,,0,'],
+        'custom multi-character separator' => [['alpha', '0', 'beta'], '||', 'alpha||0||beta'],
+        'separator regex characters' => [['alpha', '0', 'beta'], '.*', 'alpha.*0.*beta'],
+        'untrimmed values' => [[' alpha ', ' beta '], ',', ' alpha , beta '],
+        'blank final tag with padded separator' => [[' alpha ', '　'], ' | ', 'alpha | ', true],
+        'blank first tag with padded separator' => [[' ', ' beta '], ' | ', ' | beta', true],
+    ]);
+
+    it('does not trim tags returned by dehydration callbacks', function (): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags')
+                    ->trim()
+                    ->dehydrateStateUsing(static fn (array $state): array => [...$state, ' beta ']),
+            ])
+            ->fill(['tags' => [' alpha ']]);
+
+        expect($schema->getState())->toBe(['tags' => ['alpha', ' beta ']])
+            ->and($schema->getRawState()['tags'])->toBe([' alpha ']);
     });
 });
 
-class TagsInputWithSeparator extends Livewire
-{
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                TagsInput::make('tags')->separator(','),
-            ])
-            ->statePath('data');
-    }
-}
+describe('state', function (): void {
+    it('rejects nested array tags', function (): void {
+        $schema = Schema::make(Livewire::make()->data(['tags' => ['alpha', ['beta']]]))
+            ->statePath('data')
+            ->components([
+                TagsInput::make('tags'),
+            ]);
+
+        expect(fn () => $schema->getState())->toThrow(ValidationException::class);
+    });
+
+    it('exposes trimmed tags without changing raw array values', function (): void {
+        $rawTags = ['first' => '　alpha　', 'second' => ' beta ', 'number' => 123, 'null' => null, 'boolean' => true];
+        $expectedTags = ['first' => 'alpha', 'second' => 'beta', 'number' => 123, 'null' => null, 'boolean' => true];
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([$tags = TagsInput::make('tags')->trim()])
+            ->fill(['tags' => $rawTags]);
+
+        expect($tags->getState())->toBe($expectedTags)
+            ->and($tags->getGetCallback()('tags'))->toBe($expectedTags)
+            ->and($schema->getRawState()['tags'])->toBe($rawTags)
+            ->and($schema->getState()['tags'])->toBe($expectedTags);
+    });
+
+    it('can trim whitespace from `TagsInput` array values', function (mixed $input, mixed $expected): void {
+        livewire(TestComponentWithTagsInputTrim::class)
+            ->fillForm(['tags' => $input])
+            ->call('save')
+            ->assertSet('data.tags', $expected);
+    })->with([
+        [['  tag1  ', '  tag2  ', 'tag3'], ['tag1', 'tag2', 'tag3']],
+        [['tag1', 'tag2', 'tag3'], ['tag1', 'tag2', 'tag3']],
+        [null, null],
+        [[], []],
+        [['  tag1  ', 123, '  tag2  '], ['tag1', 123, 'tag2']],
+        [["\t tag1 \n", "\n tag2 \t"], ['tag1', 'tag2']],
+        [['　tag1　', '　tag2　'], ['tag1', 'tag2']],
+        [[" \t　tag1　\n ", "　 tag2\t "], ['tag1', 'tag2']],
+        [['   ', "\t\n　"], ['', '']],
+        [['  tag1  ', null, true, '　tag2　'], ['tag1', null, true, 'tag2']],
+    ]);
+
+    it('can strip characters from `TagsInput` array values', function (mixed $input, mixed $expected): void {
+        livewire(TestComponentWithTagsInputStripCharacters::class)
+            ->fillForm(['tags' => $input])
+            ->call('save')
+            ->assertSet('data.tags', $expected);
+    })->with([
+        [['tag,1', 'tag.2', 'tag3'], ['tag1', 'tag2', 'tag3']],
+        [['tag1', 'tag2', 'tag3'], ['tag1', 'tag2', 'tag3']],
+        [null, null],
+        [[], []],
+    ]);
+});
 
 describe('rendering', function (): void {
     it('can render with `splitKeys()`', function (): void {
@@ -338,28 +454,92 @@ describe('rendering', function (): void {
     });
 });
 
-it('can add and remove tags in the browser', function (): void {
-    retry(10, function (): void {
+describe('browser interactions', function (): void {
+    it('can add and remove tags in the browser', function (): void {
         $this->actingAs(User::factory()->create());
 
-        visit('/tags-input-test')
-            ->assertSee('Tags Input Test')
-            ->assertSee('Basic Tags')
+        visit('/tags-input-browser-test')
+            ->assertCount('[data-testid="separator-tags"] button[aria-label]', 2)
+            ->assertPresent(':nth-match([data-testid="separator-tags"] button[aria-label], 1)[aria-label$=": alpha"]')
+            ->assertPresent(':nth-match([data-testid="separator-tags"] button[aria-label], 2)[aria-label$=": 0"]')
             ->assertDontSee('MyNewTag')
             ->type('[data-testid="basic-tags"] input', 'MyNewTag')
             ->keys('[data-testid="basic-tags"] input', 'Enter')
             ->assertSee('MyNewTag')
-            ->assertSee('MyNewTag')
-            ->click('[data-testid="basic-tags"] .fi-badge-delete-btn')
-            ->assertDontSee('MyNewTag')
+            ->click('[data-testid="basic-tags"] button[aria-label]')
+            ->assertNotPresent('[data-testid="basic-tags"] button[aria-label]') // The live region briefly announces the removal, so assert on the removal button instead of the page text.
+            ->type('[data-testid="basic-tags"] input', 'alpha')
+            ->keys('[data-testid="basic-tags"] input', ',', ',')
+            ->type('[data-testid="basic-tags"] input', '0')
+            ->keys('[data-testid="basic-tags"] input', ',')
+            ->assertCount('[data-testid="basic-tags"] button[aria-label]', 2)
+            ->assertPresent(':nth-match([data-testid="basic-tags"] button[aria-label], 1)[aria-label$=": alpha"]')
+            ->assertPresent(':nth-match([data-testid="basic-tags"] button[aria-label], 2)[aria-label$=": 0"]')
+            ->type('[data-testid="basic-tags"] input', '50% off $&')
+            ->keys('[data-testid="basic-tags"] input', 'Enter')
+            ->assertSee('50% off $&')
+            // `$` sequences in a tag must not be treated as `String.replace()` substitution patterns in the live region announcement.
+            ->assertSeeIn('[data-testid="basic-tags"] [aria-live="polite"]', '50% off $&')
             ->assertNoSmoke()
             ->assertNoAccessibilityIssues();
 
-        visit('/tags-input-test')
+        visit('/tags-input-browser-test')
             ->inDarkMode()
             ->assertNoAccessibilityIssues();
     });
 });
+
+class TestComponentWithTagsInputTrim extends Livewire
+{
+    public $data = [];
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                TagsInput::make('tags')
+                    ->trim(),
+            ])
+            ->statePath('data');
+    }
+
+    public function save(): void
+    {
+        $this->data = $this->form->getState();
+    }
+}
+
+class TestComponentWithTagsInputStripCharacters extends Livewire
+{
+    public $data = [];
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                TagsInput::make('tags')
+                    ->stripCharacters([',', '.']),
+            ])
+            ->statePath('data');
+    }
+
+    public function save(): void
+    {
+        $this->data = $this->form->getState();
+    }
+}
+
+class TagsInputWithSeparator extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                TagsInput::make('tags')->separator(','),
+            ])
+            ->statePath('data');
+    }
+}
 
 class RenderTagsInputWithSplitKeys extends Livewire
 {

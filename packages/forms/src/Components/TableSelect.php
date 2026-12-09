@@ -3,10 +3,13 @@
 namespace Filament\Forms\Components;
 
 use Closure;
+use Filament\Forms\Components\TableSelect\Livewire\TableSelectLivewireComponent;
 use Filament\Schemas\Components\StateCasts\Contracts\StateCast;
 use Filament\Schemas\Components\StateCasts\OptionsArrayStateCast;
 use Filament\Schemas\Components\StateCasts\OptionStateCast;
+use Filament\Support\Components\Contracts\HasEmbeddedView;
 use Filament\Support\Services\RelationshipJoiner;
+use Filament\Support\View\ComponentAttributeBag as FilamentComponentAttributeBag;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -16,20 +19,18 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\HasOneOrManyThrough;
-use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
+use Livewire\Livewire;
 use LogicException;
 use Znck\Eloquent\Relations\BelongsToThrough;
 
-class TableSelect extends Field
+class TableSelect extends Field implements Contracts\HasNestedRecursiveValidationRules, HasEmbeddedView
 {
-    use Concerns\CanLimitItemsLength;
+    use Concerns\CanLimitItemsCount;
+    use Concerns\HasNestedRecursiveValidationRules;
     use Concerns\HasPivotData;
 
-    /**
-     * @var view-string
-     */
-    protected string $view = 'filament-forms::components.table-select';
+    protected ?string $publishedViewOverrideCheckPath = 'filament-forms::components.table-select';
 
     protected string | Closure | null $tableConfiguration = null;
 
@@ -43,6 +44,13 @@ class TableSelect extends Field
      * @var array<mixed> | Closure
      */
     protected array | Closure $tableArguments = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->prohibited(static fn (TableSelect $component): bool => filled($component->getRawState()) && blank($component->getState()));
+    }
 
     public function tableConfiguration(string | Closure $tableConfiguration): static
     {
@@ -257,15 +265,13 @@ class TableSelect extends Field
             ]);
 
             if (! empty($state)) {
-                $relationship::noConstraints(function () use ($record, $state): void {
-                    $relationship = $this->getRelationship();
+                $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $this->getRelationship());
 
-                    $query = $relationship->getQuery()->whereIn($relationship->getLocalKeyName(), Arr::wrap($state));
-
-                    $query->update([
+                $relationship->getQuery()
+                    ->whereIn($relationship->getLocalKeyName(), Arr::wrap($state))
+                    ->update([
                         $relationship->getForeignKeyName() => $record->getAttribute($relationship->getLocalKeyName()),
                     ]);
-                });
             }
 
             $record->unsetRelation($relationshipName);
@@ -429,10 +435,15 @@ class TableSelect extends Field
             return null;
         }
 
-        $relationship = Relation::noConstraints(fn () => $this->getRelationship());
+        $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $this->getRelationship());
         $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
-        $relatedKeyName = $relationship->getRelated()->getKeyName();
+        // The state is validated against the same key that it is filled from and saved to.
+        $relatedKeyName = match (true) {
+            $relationship instanceof BelongsToMany => $relationship->getRelatedKeyName(),
+            $relationship instanceof BelongsTo => $relationship->getOwnerKeyName(),
+            default => $relationship->getRelated()->getKeyName(),
+        };
         $qualifiedRelatedKeyName = $relationshipQuery->qualifyColumn($relatedKeyName);
 
         if ($this->isMultiple()) {
@@ -449,9 +460,11 @@ class TableSelect extends Field
                 ->all();
         }
 
+        // The database may match a value that is not the key, such as `02` for `2`.
         $exists = $relationshipQuery
             ->where($qualifiedRelatedKeyName, $state)
-            ->exists();
+            ->pluck($qualifiedRelatedKeyName)
+            ->contains(static fn ($key): bool => ((string) $key) === ((string) $state));
 
         return $exists ? null : [];
     }
@@ -475,5 +488,37 @@ class TableSelect extends Field
         }
 
         return [app(OptionStateCast::class, ['isNullable' => true])];
+    }
+
+    public function toEmbeddedHtml(): string
+    {
+        $extraAttributes = $this->getExtraAttributes();
+        $id = $this->getId();
+        $statePath = $this->getStatePath();
+
+        $properties = [
+            'isDisabled' => $this->isDisabled(),
+            'maxSelectableRecords' => $this->getMaxItems(),
+            'model' => $this->getModel(),
+            'record' => $this->getRecord(),
+            'relationshipName' => $this->getRelationshipName(),
+            'shouldIgnoreRelatedRecords' => $this->shouldIgnoreRelatedRecords(),
+            'tableConfiguration' => base64_encode($this->getTableConfiguration()),
+            'tableArguments' => $this->getTableArguments(),
+            $this->applyStateBindingModifiers('wire:model') => $statePath,
+        ];
+
+        $livewireHtml = Livewire::mount(TableSelectLivewireComponent::class, $properties, $this->getLivewireKey());
+
+        $attributes = (new FilamentComponentAttributeBag)
+            ->merge([
+                'aria-labelledby' => "{$id}-label",
+                'id' => $id,
+                'role' => 'group',
+            ], escape: false)
+            ->merge($extraAttributes, escape: false)
+            ->merge(['aria-describedby' => $this->getAccessibilityAttributes()['aria-describedby'] ?? null], escape: false);
+
+        return $this->wrapEmbeddedHtml('<div ' . $attributes->toHtml() . '>' . $livewireHtml . '</div>', labelTag: 'div');
     }
 }

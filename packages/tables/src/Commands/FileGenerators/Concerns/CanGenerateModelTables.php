@@ -74,6 +74,12 @@ trait CanGenerateModelTables
 
             $type = $this->parseColumnType($column);
 
+            if (! $this->canGenerateSchemaComponentForColumnType($type)) {
+                $this->recordSkippedColumn($model, $column);
+
+                continue;
+            }
+
             if (in_array($type['name'], [
                 'json',
                 'text',
@@ -84,6 +90,10 @@ trait CanGenerateModelTables
             $columnName = $column['name'];
 
             if (in_array($columnName, $exceptColumns)) {
+                continue;
+            }
+
+            if ($this->isModelAttributeHidden($columnName, $model)) {
                 continue;
             }
 

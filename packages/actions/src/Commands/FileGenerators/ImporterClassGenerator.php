@@ -151,6 +151,11 @@ class ImporterClassGenerator extends ClassGenerator
                 continue;
             }
 
+            // A password is `$hidden`, but it is still expected to be written.
+            if ($this->isModelAttributeHidden($columnName, $model) && (! str($columnName)->contains('password'))) {
+                continue;
+            }
+
             $columnData = [];
 
             if (in_array($columnName, [
@@ -185,13 +190,10 @@ class ImporterClassGenerator extends ClassGenerator
                 $columnData['boolean'] = [];
             } elseif (in_array($type['name'], [
                 'date',
-            ])) {
-                $columnData['rules'][0][] = 'date';
-            } elseif (in_array($type['name'], [
                 'datetime',
                 'timestamp',
             ])) {
-                $columnData['rules'][0][] = 'datetime';
+                $columnData['rules'][0][] = 'date';
             } elseif (in_array($type['name'], [
                 'integer',
                 'decimal',
@@ -199,7 +201,7 @@ class ImporterClassGenerator extends ClassGenerator
                 'double',
                 'money',
             ])) {
-                $columnData['rules'][0][] = 'integer';
+                $columnData['rules'][0][] = ($type['name'] === 'integer') ? 'integer' : 'numeric';
                 $columnData['numeric'] = [];
             } elseif (isset($type['length'])) {
                 $columnData['rules'][0][] = "max:{$type['length']}";

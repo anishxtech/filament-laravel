@@ -3,11 +3,16 @@
 namespace Filament\Tests\Forms\Components;
 
 use Filament\Forms\Components\ColorPicker;
+use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Schema;
+use Filament\Tests\Fixtures\Enums\IntegerBackedEnum;
 use Filament\Tests\Fixtures\Livewire\Livewire;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\TestCase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 
@@ -17,120 +22,65 @@ beforeEach(function (): void {
     Artisan::call('filament:assets');
 });
 
-it('can render', function (): void {
-    livewire(TestComponentWithColorPicker::class)
-        ->assertSuccessful();
-});
+describe('format', function (): void {
+    it('defaults to `hex` format', function (): void {
+        $picker = ColorPicker::make('color');
 
-it('can set and get state', function (): void {
-    livewire(TestComponentWithColorPicker::class)
-        ->fillForm(['color' => '#ff0000'])
-        ->assertSchemaStateSet(['color' => '#ff0000']);
-});
+        expect($picker->getFormat())->toBe('hex');
+    });
 
-it('can render with RGB format', function (): void {
-    livewire(TestComponentWithRgbColorPicker::class)
-        ->assertSuccessful();
-});
+    it('can set `hex()` format', function (): void {
+        $picker = ColorPicker::make('color')
+            ->rgb()
+            ->hex();
 
-it('can render with RGBA format', function (): void {
-    livewire(TestComponentWithRgbaColorPicker::class)
-        ->assertSuccessful();
-});
+        expect($picker->getFormat())->toBe('hex');
+    });
 
-it('defaults to `hex` format', function (): void {
-    $picker = ColorPicker::make('color');
+    it('can set `hsl()` format', function (): void {
+        $picker = ColorPicker::make('color')
+            ->hsl();
 
-    expect($picker->getFormat())->toBe('hex');
-});
+        expect($picker->getFormat())->toBe('hsl');
+    });
 
-it('can set `hex()` format', function (): void {
-    $picker = ColorPicker::make('color')
-        ->rgb()
-        ->hex();
+    it('can set `rgb()` format', function (): void {
+        $picker = ColorPicker::make('color')
+            ->rgb();
 
-    expect($picker->getFormat())->toBe('hex');
-});
+        expect($picker->getFormat())->toBe('rgb');
+    });
 
-it('can set `hsl()` format', function (): void {
-    $picker = ColorPicker::make('color')
-        ->hsl();
+    it('can set `rgba()` format', function (): void {
+        $picker = ColorPicker::make('color')
+            ->rgba();
 
-    expect($picker->getFormat())->toBe('hsl');
-});
+        expect($picker->getFormat())->toBe('rgba');
+    });
 
-it('can set `rgb()` format', function (): void {
-    $picker = ColorPicker::make('color')
-        ->rgb();
+    it('returns fluent `$this` from format helpers', function (): void {
+        $picker = ColorPicker::make('color');
 
-    expect($picker->getFormat())->toBe('rgb');
-});
+        expect($picker->hex())->toBe($picker);
+        expect($picker->hsl())->toBe($picker);
+        expect($picker->rgb())->toBe($picker);
+        expect($picker->rgba())->toBe($picker);
+        expect($picker->format('hex'))->toBe($picker);
+    });
 
-it('can set `rgba()` format', function (): void {
-    $picker = ColorPicker::make('color')
-        ->rgba();
+    it('can set custom `format()`', function (): void {
+        $picker = ColorPicker::make('color')
+            ->format('hsla');
 
-    expect($picker->getFormat())->toBe('rgba');
-});
+        expect($picker->getFormat())->toBe('hsla');
+    });
 
-it('can set custom `format()`', function (): void {
-    $picker = ColorPicker::make('color')
-        ->format('hsla');
+    it('can set `format()` with a `Closure`', function (): void {
+        $picker = ColorPicker::make('color')
+            ->format(static fn (): string => 'hsl');
 
-    expect($picker->getFormat())->toBe('hsla');
-});
-
-class TestComponentWithColorPicker extends Livewire
-{
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                ColorPicker::make('color'),
-            ])
-            ->statePath('data');
-    }
-}
-
-class TestComponentWithRgbColorPicker extends Livewire
-{
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                ColorPicker::make('color')->rgb(),
-            ])
-            ->statePath('data');
-    }
-}
-
-class TestComponentWithRgbaColorPicker extends Livewire
-{
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                ColorPicker::make('color')->rgba(),
-            ])
-            ->statePath('data');
-    }
-}
-
-it('can set `format()` with a `Closure`', function (): void {
-    $picker = ColorPicker::make('color')
-        ->format(static fn (): string => 'hsl');
-
-    expect($picker->getFormat())->toBe('hsl');
-});
-
-it('returns fluent `$this` from format helpers', function (): void {
-    $picker = ColorPicker::make('color');
-
-    expect($picker->hex())->toBe($picker);
-    expect($picker->hsl())->toBe($picker);
-    expect($picker->rgb())->toBe($picker);
-    expect($picker->rgba())->toBe($picker);
-    expect($picker->format('hex'))->toBe($picker);
+        expect($picker->getFormat())->toBe('hsl');
+    });
 });
 
 describe('placeholder', function (): void {
@@ -311,7 +261,112 @@ describe('affixes', function (): void {
     });
 });
 
+describe('state', function (): void {
+    it('can set and get state', function (): void {
+        livewire(TestComponentWithColorPicker::class)
+            ->fillForm(['color' => '#ff0000'])
+            ->assertSchemaStateSet(['color' => '#ff0000']);
+    });
+});
+
+describe('validation', function (): void {
+    it('validates numeric state without changing its type', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([ColorPicker::make('value')->default($state)])
+            ->fill();
+
+        expect($schema->validate()['data']['value'])->toBe($state)
+            ->and($schema->getState()['value'])->toBe($state);
+    })->with([
+        [123456],
+        [1234.5],
+        ['012345'],
+    ]);
+
+    it('validates integer-backed enum state without changing the saved type', function (string $source): void {
+        $field = ColorPicker::make('value');
+
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                ($source === 'repeater')
+                    ? Repeater::make('items')->schema([$field])->default([['value' => IntegerBackedEnum::Two]])
+                    : $field->default(($source === 'default') ? IntegerBackedEnum::Two : null),
+            ])
+            ->fill(($source === 'fill') ? ['value' => IntegerBackedEnum::Two] : null);
+
+        $validatedState = $schema->validate()['data'];
+        $state = $schema->getState();
+
+        if ($source === 'repeater') {
+            $validatedState = Arr::first($validatedState['items']);
+            $state = Arr::first($state['items']);
+        }
+
+        expect($validatedState['value'])->toBe(2)
+            ->and($state['value'])->toBe(IntegerBackedEnum::Two);
+    })->with(['default', 'fill', 'repeater']);
+
+    it('preserves integer-backed enum state passed to `mutateStateForValidationUsing()`', function (): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                ColorPicker::make('value')
+                    ->mutateStateForValidationUsing(static fn (IntegerBackedEnum $state): string => (string) ($state->value + 1)),
+            ])
+            ->fill(['value' => IntegerBackedEnum::Two]);
+
+        expect($schema->validate()['data']['value'])->toBe('3')
+            ->and($schema->getState()['value'])->toBe(IntegerBackedEnum::Two);
+    });
+
+    it('rejects non-textual state through schema validation', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([ColorPicker::make('value')->default($state)])
+            ->fill();
+
+        expect(fn (): array => $schema->getState())->toThrow(ValidationException::class);
+    })->with([
+        'array' => [['unexpected']],
+        'true' => [true],
+        'false' => [false],
+    ]);
+
+    it('rejects array state by default', function (): void {
+        $field = ColorPicker::make('value')->container(Schema::make(Livewire::make()));
+        $validator = Validator::make(['value' => ['unexpected']], ['value' => $field->getValidationRules()]);
+
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->first('value'))->toBe('The value field must be a string.');
+    });
+
+    it('accepts string and nullable state by default', function (): void {
+        $field = ColorPicker::make('value')->container(Schema::make(Livewire::make()));
+
+        foreach (['012345', '', null] as $state) {
+            expect(Validator::make(['value' => $state], ['value' => $field->getValidationRules()])->passes())->toBeTrue();
+        }
+    });
+});
+
 describe('rendering', function (): void {
+    it('can render', function (): void {
+        livewire(TestComponentWithColorPicker::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with RGB format', function (): void {
+        livewire(TestComponentWithRgbColorPicker::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with RGBA format', function (): void {
+        livewire(TestComponentWithRgbaColorPicker::class)
+            ->assertSuccessful();
+    });
+
     it('can render with `hsl()` format', function (): void {
         livewire(RenderColorPickerWithHsl::class)
             ->assertSuccessful();
@@ -426,20 +481,55 @@ describe('rendering', function (): void {
     });
 });
 
-it('can render `ColorPicker` in the browser', function (): void {
-    retry(10, function (): void {
+describe('browser interactions', function (): void {
+    it('can render `ColorPicker` in the browser', function (): void {
         $this->actingAs(User::factory()->create());
 
-        visit('/color-picker-test')
-            ->assertSee('Test Color')
+        visit('/color-picker-browser-test')
             ->assertNoSmoke()
             ->assertNoAccessibilityIssues();
 
-        visit('/color-picker-test')
+        visit('/color-picker-browser-test')
             ->inDarkMode()
             ->assertNoAccessibilityIssues();
     });
 });
+
+class TestComponentWithColorPicker extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                ColorPicker::make('color'),
+            ])
+            ->statePath('data');
+    }
+}
+
+class TestComponentWithRgbColorPicker extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                ColorPicker::make('color')->rgb(),
+            ])
+            ->statePath('data');
+    }
+}
+
+class TestComponentWithRgbaColorPicker extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                ColorPicker::make('color')->rgba(),
+            ])
+            ->statePath('data');
+    }
+}
 
 class RenderColorPickerWithHsl extends Livewire
 {

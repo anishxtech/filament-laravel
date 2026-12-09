@@ -17,7 +17,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use League\Csv\Bom;
 use League\Csv\Writer;
-use SplTempFileObject;
+use League\Flysystem\UnableToWriteFile;
 
 class PrepareCsvExport implements ShouldQueue
 {
@@ -54,19 +54,36 @@ class PrepareCsvExport implements ShouldQueue
         );
     }
 
+    public function getExport(): Export
+    {
+        return $this->export;
+    }
+
     public function handle(): void
     {
         if ($this->batch()?->cancelled()) {
             return;
         }
 
-        $csv = Writer::from(new SplTempFileObject);
+        $csv = Writer::fromString();
+        $csv->setEscape('');
         $csv->setOutputBOM(Bom::Utf8);
         $csv->setDelimiter($this->exporter::getCsvDelimiter());
-        $csv->insertOne(array_values($this->columnMap));
+
+        $columns = $this->exporter->getCachedColumns();
+        $headers = [];
+
+        foreach ($this->columnMap as $name => $label) {
+            $headers[] = $columns[$name]->formatLabel($label);
+        }
+
+        $csv->insertOne($headers);
 
         $filePath = $this->export->getFileDirectory() . DIRECTORY_SEPARATOR . 'headers.csv';
-        $this->export->getFileDisk()->put($filePath, $csv->toString(), Filesystem::VISIBILITY_PRIVATE);
+
+        if (! $this->export->getFileDisk()->put($filePath, $csv->toString(), Filesystem::VISIBILITY_PRIVATE)) {
+            throw UnableToWriteFile::atLocation($filePath);
+        }
 
         $query = EloquentSerializeFacade::unserialize($this->query);
         $keyName = $query->getModel()->getKeyName();
@@ -221,7 +238,7 @@ class PrepareCsvExport implements ShouldQueue
                 fn (Collection $records) => $dispatchRecords(
                     Arr::pluck($records->all(), $keyName),
                 ),
-                column: $qualifiedKeyName,
+                column: $baseQueryOrders[0]['column'] ?? $qualifiedKeyName,
                 alias: $keyName,
                 descending: ($baseQueryOrders[0]['direction'] ?? 'asc') === 'desc',
             );

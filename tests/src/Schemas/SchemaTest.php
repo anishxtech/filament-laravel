@@ -1,12 +1,16 @@
 <?php
 
+use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Alignment;
 use Filament\Tests\Fixtures\Livewire\Livewire;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\TestCase;
+use Illuminate\Support\HtmlString;
 
 uses(TestCase::class);
 
@@ -20,6 +24,21 @@ it('can be constructed without a Livewire component', function (): void {
     $schema = Schema::make();
 
     expect($schema)->toBeInstanceOf(Schema::class);
+});
+
+it('belongs to a `Livewire` component', function (): void {
+    $schema = Schema::make($livewire = Livewire::make());
+
+    expect($schema)
+        ->getLivewire()->toBe($livewire);
+});
+
+it('belongs to a parent component', function (): void {
+    $schema = Schema::make(Livewire::make())
+        ->parentComponent($component = new Component);
+
+    expect($schema)
+        ->getParentComponent()->toBe($component);
 });
 
 describe('alignment factory methods', function (): void {
@@ -133,7 +152,295 @@ describe('`toEmbeddedHtml()` rendering', function (): void {
     });
 });
 
-describe('state path', function (): void {
+describe('lazy loading', function (): void {
+    it('preserves `lazy()` as the blur binding alias without enabling lazy loading', function (): void {
+        $schema = Schema::make()->lazy();
+
+        expect($schema->getStateBindingModifiers())->toBe(['blur'])
+            ->and($schema->isLazy())->toBeTrue()
+            ->and($schema->isLazyLoaded())->toBeFalse();
+    });
+
+    it('renders a loading indicator instead of components with lazy loading', function (string $method): void {
+        $livewire = Livewire::make();
+
+        $schema = Schema::make($livewire)
+            ->key('form')
+            ->components([
+                Text::make('Loaded content'),
+            ])
+            ->extraAttributes([
+                'data-testid' => 'lazy-loaded-schema',
+            ])
+            ->{$method}();
+
+        expect($schema->toEmbeddedHtml())
+            ->toContain('fi-sc-loading')
+            ->toContain('data-testid="lazy-loaded-schema"')
+            ->toContain('wire:partial="schema.form"')
+            ->not->toContain('Loaded content');
+    })->with(['lazyLoaded', 'deferLoading']);
+
+    it('renders custom loading content without rendering the lazy schema and can reset it', function (string $contentType): void {
+        $schema = Schema::make(Livewire::make())
+            ->key('form')
+            ->components([Text::make('Loaded content')])
+            ->lazyLoaded()
+            ->loadingPlaceholder(loadingPlaceholder: static fn (Schema $schema) => $contentType === 'view'
+                ? view('loading-placeholder', ['label' => $schema->getKey() . ' <loading>'])
+                : new HtmlString('<div data-testid="custom-loading-placeholder">' . e($schema->getKey() . ' <loading>') . '</div>'));
+
+        expect($schema->toEmbeddedHtml())
+            ->toContain('data-testid="custom-loading-placeholder"', 'form &lt;loading&gt;', 'role="status"', 'aria-busy="true"')
+            ->not->toContain('Loaded content');
+
+        expect($schema->loadingPlaceholder(null)->livewire(Livewire::make())->toEmbeddedHtml())
+            ->not->toContain('data-testid="custom-loading-placeholder"')
+            ->toContain(e(__('filament::loading.label')));
+    })->with(['view', 'html']);
+
+    it('can conditionally use lazy loading', function (string $method): void {
+        $schema = Schema::make(Livewire::make())
+            ->components([
+                Text::make('Loaded content'),
+            ])
+            ->{$method}(static fn (): bool => false);
+
+        expect($schema->isLoadingDeferred())->toBeFalse()
+            ->and($schema->isLazyLoaded())->toBeFalse()
+            ->and($schema->toEmbeddedHtml())->toContain('Loaded content');
+    })->with(['lazyLoaded', 'deferLoading']);
+
+    it('shares configuration between `lazyLoaded()` and `deferLoading()` without changing state binding', function (): void {
+        $schema = Schema::make()->lazyLoaded();
+
+        expect($schema->isLoadingDeferred())->toBeTrue()
+            ->and($schema->isLazy())->toBeFalse()
+            ->and($schema->getStateBindingModifiers())->toBe([])
+            ->and($schema->deferLoading(false)->isLazyLoaded())->toBeFalse()
+            ->and($schema->deferLoading()->lazyLoaded(false)->isLoadingDeferred())->toBeFalse();
+    });
+
+    it('renders lazily with `isLazyLoaded()` overridden', function (): void {
+        $schema = new class(Livewire::make()) extends Schema
+        {
+            public function isLazyLoaded(): bool
+            {
+                return true;
+            }
+        };
+
+        $schema->key('form')->components([Text::make('Loaded content')]);
+
+        expect($schema->toEmbeddedHtml())->not->toContain('Loaded content')
+            ->and($schema->isLoadingDeferred())->toBeTrue();
+    });
+
+    it('requires lazy-loaded child schemas to have a unique key', function (): void {
+        $group = Group::make()
+            ->schema(
+                Schema::make()
+                    ->components([
+                        Text::make('Loaded content'),
+                    ])
+                    ->lazyLoaded(),
+            );
+
+        $schema = Schema::make(Livewire::make())
+            ->key('form')
+            ->components([$group]);
+
+        $schema->getComponents();
+
+        expect($group->getChildSchema()->toEmbeddedHtml(...))
+            ->toThrow(LogicException::class, 'A lazy-loaded schema must have a unique key.');
+    });
+
+    it('requires sibling lazy-loaded schemas to have unique keys', function (): void {
+        $section = Section::make('Details')
+            ->key('details')
+            ->schema(
+                Schema::make()
+                    ->components([
+                        Text::make('Content'),
+                    ])
+                    ->lazyLoaded(),
+            )
+            ->footer(
+                Schema::make()
+                    ->components([
+                        Text::make('Footer'),
+                    ])
+                    ->lazyLoaded(),
+            );
+
+        $schema = Schema::make(Livewire::make())
+            ->key('form')
+            ->components([$section]);
+
+        $schema->getComponents();
+        $section->getChildSchema(Section::FOOTER_SCHEMA_KEY)->toEmbeddedHtml();
+
+        expect($section->getChildSchema()->toEmbeddedHtml(...))
+            ->toThrow(LogicException::class, 'Multiple lazy-loaded schemas are using the key [form.details].');
+    });
+
+    it('requires reused lazy-loaded schemas to have unique keys', function (): void {
+        $childSchema = Schema::make()
+            ->components([
+                Text::make('Content'),
+            ])
+            ->lazyLoaded();
+
+        $firstGroup = Group::make()
+            ->key('details')
+            ->schema($childSchema);
+        $secondGroup = Group::make()
+            ->key('details')
+            ->schema($childSchema);
+
+        $schema = Schema::make(Livewire::make())
+            ->key('form')
+            ->components([
+                $firstGroup,
+                $secondGroup,
+            ]);
+
+        $schema->getComponents();
+        $firstGroup->getChildSchema()->toEmbeddedHtml();
+
+        expect($secondGroup->getChildSchema()->toEmbeddedHtml(...))
+            ->toThrow(LogicException::class, 'Multiple lazy-loaded schemas are using the key [form.details].');
+    });
+
+    it('can use explicit keys for sibling lazy-loaded schemas', function (): void {
+        $section = Section::make('Details')
+            ->key('details')
+            ->schema(
+                Schema::make()
+                    ->components([
+                        Text::make('Content'),
+                    ])
+                    ->lazyLoaded(),
+            )
+            ->footer(
+                Schema::make()
+                    ->key('footer')
+                    ->components([
+                        Text::make('Footer'),
+                    ])
+                    ->lazyLoaded(),
+            );
+
+        $schema = Schema::make(Livewire::make())
+            ->key('form')
+            ->components([$section]);
+
+        expect($schema->toEmbeddedHtml())
+            ->toContain('wire:partial="schema.form.details"')
+            ->toContain('wire:partial="schema.form.details.footer"');
+    });
+});
+
+it('can pass a `Schema` to a component `schema()`', function (): void {
+    $childSchema = Schema::make()
+        ->components([
+            Text::make('Child content'),
+        ]);
+
+    $group = Group::make()
+        ->key('group')
+        ->schema($childSchema);
+
+    Schema::make(Livewire::make())
+        ->key('form')
+        ->components([$group])
+        ->getComponents();
+
+    expect($group->getChildSchema())->toBe($childSchema);
+});
+
+it('clears cached default child schemas when using `getClone()`', function (): void {
+    $livewire = Livewire::make();
+    $rootSchema = Schema::make($livewire)
+        ->key('form');
+    $childSchema = Schema::make()
+        ->components([
+            Text::make('Child content'),
+        ]);
+    $group = Group::make()
+        ->schema($childSchema)
+        ->container($rootSchema);
+
+    $group->getChildSchemas();
+
+    $clonedGroup = $group
+        ->getClone()
+        ->container($rootSchema);
+    $clonedChildSchema = $clonedGroup->getChildSchema();
+
+    expect($clonedChildSchema)
+        ->not->toBe($childSchema)
+        ->toBe($clonedGroup->getChildSchemas()['default'])
+        ->and($clonedChildSchema->getParentComponent())
+        ->toBe($clonedGroup);
+});
+
+it('invalidates hierarchy caches when a supplied `Schema` is attached', function (): void {
+    $livewire = Livewire::make();
+    $field = TextInput::make('name')
+        ->key('name-field');
+    $childSchema = Schema::make($livewire)
+        ->key('content')
+        ->statePath('child')
+        ->components([$field]);
+
+    $childSchema->getComponents();
+
+    expect($childSchema->getKey())
+        ->toBe('content')
+        ->and($childSchema->getInheritanceKey())
+        ->toBe('content')
+        ->and($field->getStatePath())
+        ->toBe('child.name')
+        ->and($childSchema->getComponentByStatePath('child.name', withAbsoluteStatePath: true))
+        ->toBe($field)
+        ->and($childSchema->getFlatComponents(withAbsoluteKeys: true))
+        ->toHaveKey('content.name-field', $field)
+        ->and($field->getRootContainer())
+        ->toBe($childSchema);
+
+    $group = Group::make()
+        ->key('details')
+        ->statePath('section')
+        ->schema($childSchema);
+
+    $rootSchema = Schema::make($livewire)
+        ->key('form')
+        ->statePath('data')
+        ->components([$group]);
+
+    $rootSchema->getComponents();
+    $group->getChildSchema();
+
+    expect($childSchema->getKey())
+        ->toBe('form.details.content')
+        ->and($childSchema->getInheritanceKey())
+        ->toBe('form.details.content')
+        ->and($field->getStatePath())
+        ->toBe('data.section.child.name')
+        ->and($childSchema->getComponentByStatePath('child.name', withAbsoluteStatePath: true))
+        ->toBeNull()
+        ->and($childSchema->getComponentByStatePath('data.section.child.name', withAbsoluteStatePath: true))
+        ->toBe($field)
+        ->and($childSchema->getFlatComponents(withAbsoluteKeys: true))
+        ->not->toHaveKey('content.name-field')
+        ->toHaveKey('form.details.content.name-field', $field)
+        ->and($field->getRootContainer())
+        ->toBe($rootSchema);
+});
+
+describe('state paths', function (): void {
     it('can set `statePath()`', function (): void {
         $schema = Schema::make(Livewire::make())
             ->statePath('data');
@@ -182,6 +489,17 @@ describe('disabled state', function (): void {
     it('can set `disabled()`', function (): void {
         $schema = Schema::make(Livewire::make())
             ->disabled();
+
+        expect($schema->isDisabled())->toBeTrue();
+    });
+
+    it('can inherit `isDisabled()` from a parent component', function (): void {
+        $livewire = Livewire::make();
+        $parentComponent = (new Component)
+            ->container(Schema::make($livewire))
+            ->disabled();
+        $schema = Schema::make($livewire)
+            ->parentComponent($parentComponent);
 
         expect($schema->isDisabled())->toBeTrue();
     });

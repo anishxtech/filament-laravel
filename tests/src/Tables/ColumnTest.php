@@ -1,10 +1,27 @@
 <?php
 
+use Filament\Actions\Action;
+use Filament\Actions\Concerns\InteractsWithActions;
+use Filament\Actions\Contracts\HasActions;
+use Filament\Actions\Testing\TestAction;
+use Filament\Schemas\Concerns\InteractsWithSchemas;
+use Filament\Schemas\Contracts\HasSchemas;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables;
+use Filament\Tables\Columns\ColorColumn;
+use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
 use Filament\Tests\Fixtures\Livewire\CustomDataTable;
+use Filament\Tests\Fixtures\Livewire\ImagesTable;
 use Filament\Tests\Fixtures\Livewire\PostsTable;
+use Filament\Tests\Fixtures\Livewire\PostsTableWithColumnIndividualSearchTermSplittingDisabled;
+use Filament\Tests\Fixtures\Livewire\PostsTableWithColumnIndividualSearchTermSplittingEnabled;
+use Filament\Tests\Fixtures\Livewire\PostsTableWithNonSplitMultiColumnIndividualSearch;
 use Filament\Tests\Fixtures\Livewire\PostsTableWithQualifiedColumns;
+use Filament\Tests\Fixtures\Livewire\PostsTableWithReservedJsPropertyColumnSearch;
 use Filament\Tests\Fixtures\Livewire\PostsTableWithTableSearchableColumns;
 use Filament\Tests\Fixtures\Livewire\UsersTable;
 use Filament\Tests\Fixtures\Livewire\UsersWithTeamTable;
@@ -17,7 +34,11 @@ use Filament\Tests\Fixtures\Models\Setting;
 use Filament\Tests\Fixtures\Models\Team;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\Tables\TestCase;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
+use Livewire\Component;
+use PHPUnit\Framework\AssertionFailedError;
 
 use function Filament\Tests\livewire;
 
@@ -39,10 +60,12 @@ describe('rendering and sorting', function (): void {
     });
 
     it('can sort records', function (): void {
-        Post::factory()->count(10)->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $title) {
+            Post::factory()->create(['title' => $title]);
+        }
 
         $sortedAsc = Post::query()->orderBy('title')->orderBy('id')->get();
-        $sortedDesc = Post::query()->orderByDesc('title')->orderBy('id')->get();
+        $sortedDesc = Post::query()->orderByDesc('title')->orderByDesc('id')->get();
 
         livewire(PostsTable::class)
             ->sortTable('title')
@@ -52,7 +75,9 @@ describe('rendering and sorting', function (): void {
     });
 
     it('can sort records with relationship', function (): void {
-        Post::factory()->count(10)->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $authorName) {
+            Post::factory()->for(User::factory()->state(['name' => $authorName]), 'author')->create();
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -71,7 +96,7 @@ describe('rendering and sorting', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -82,11 +107,13 @@ describe('rendering and sorting', function (): void {
     });
 
     it('can sort records with nested relationship', function (): void {
-        Post::factory()->count(5)->state(fn (): array => [
-            'author_id' => User::factory()->state([
-                'team_id' => Team::factory(),
-            ]),
-        ])->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $teamName) {
+            Post::factory()->state([
+                'author_id' => User::factory()->state([
+                    'team_id' => Team::factory()->state(['name' => $teamName]),
+                ]),
+            ])->create();
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -109,7 +136,7 @@ describe('rendering and sorting', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -119,14 +146,29 @@ describe('rendering and sorting', function (): void {
             ->assertCanSeeTableRecords($sortedDesc, inOrder: true);
     });
 
+    it('can sort records by multiple columns in the order they are passed', function (): void {
+        $posts = collect([
+            ['rating' => 1, 'title' => 'Charlie'],
+            ['rating' => 2, 'title' => 'Alpha'],
+            ['rating' => 1, 'title' => 'Bravo'],
+            ['rating' => 2, 'title' => 'Delta'],
+        ])->map(fn (array $attributes): Post => Post::factory()->create($attributes));
+
+        livewire(PostsTable::class)
+            ->sortTable('rating_and_title')
+            ->assertCanSeeTableRecords([$posts[2], $posts[0], $posts[1], $posts[3]], inOrder: true)
+            ->sortTable('rating_and_title', 'desc')
+            ->assertCanSeeTableRecords([$posts[3], $posts[1], $posts[0], $posts[2]], inOrder: true);
+    });
+
     it('can sort records with JSON column', function (): void {
-        $posts = Post::factory()->count(10)->state(fn (): array => [
-            'json' => ['foo' => Str::random()],
-        ])->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $value) {
+            Post::factory()->create(['json' => ['foo' => $value]]);
+        }
 
         // Get database-sorted results to match actual query behavior
         $sortedAsc = Post::query()->orderBy('json->foo')->orderBy('id')->get();
-        $sortedDesc = Post::query()->orderByDesc('json->foo')->orderBy('id')->get();
+        $sortedDesc = Post::query()->orderByDesc('json->foo')->orderByDesc('id')->get();
 
         livewire(PostsTable::class)
             ->sortTable('json.foo')
@@ -136,13 +178,13 @@ describe('rendering and sorting', function (): void {
     });
 
     it('can sort records with nested JSON column', function (): void {
-        $posts = Post::factory()->count(10)->state(fn (): array => [
-            'json' => ['bar' => ['baz' => Str::random()]],
-        ])->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $value) {
+            Post::factory()->create(['json' => ['bar' => ['baz' => $value]]]);
+        }
 
         // Get database-sorted results to match actual query behavior
         $sortedAsc = Post::query()->orderBy('json->bar->baz')->orderBy('id')->get();
-        $sortedDesc = Post::query()->orderByDesc('json->bar->baz')->orderBy('id')->get();
+        $sortedDesc = Post::query()->orderByDesc('json->bar->baz')->orderByDesc('id')->get();
 
         livewire(PostsTable::class)
             ->sortTable('json.bar.baz')
@@ -152,9 +194,9 @@ describe('rendering and sorting', function (): void {
     });
 
     it('can sort records with relationship JSON column', function (): void {
-        $posts = Post::factory()->count(10)->state(fn (): array => [
-            'author_id' => User::factory()->state(['json' => ['foo' => Str::random()]]),
-        ])->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $value) {
+            Post::factory()->for(User::factory()->state(['json' => ['foo' => $value]]), 'author')->create();
+        }
 
         // Get database-sorted results using subquery orderBy
         $sortedAsc = Post::query()
@@ -174,7 +216,7 @@ describe('rendering and sorting', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -185,9 +227,9 @@ describe('rendering and sorting', function (): void {
     });
 
     it('can sort records with relationship nested JSON column', function (): void {
-        $posts = Post::factory()->count(10)->state(fn (): array => [
-            'author_id' => User::factory()->state(['json' => ['bar' => ['baz' => Str::random()]]]),
-        ])->create();
+        foreach (['Birch', 'Maple', 'Birch', 'Cedar', 'Ash'] as $value) {
+            Post::factory()->for(User::factory()->state(['json' => ['bar' => ['baz' => $value]]]), 'author')->create();
+        }
 
         // Get database-sorted results using subquery orderBy
         $sortedAsc = Post::query()
@@ -207,7 +249,7 @@ describe('rendering and sorting', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -230,6 +272,16 @@ describe('searching', function (): void {
             ->assertCanNotSeeTableRecords($posts->where('title', '!=', $title));
     });
 
+    it('treats LIKE wildcard characters as literal text when searching records', function (): void {
+        $literalMatch = Post::factory()->create(['title' => 'Before café!_100% After']);
+        $wildcardMatch = Post::factory()->create(['title' => 'Before café!X100 anything After']);
+
+        livewire(PostsTable::class)
+            ->searchTable('café!_100%')
+            ->assertCanSeeTableRecords([$literalMatch])
+            ->assertCanNotSeeTableRecords([$wildcardMatch]);
+    });
+
     it('can search individual column records', function (): void {
         $posts = Post::factory()->count(10)->create();
 
@@ -241,15 +293,46 @@ describe('searching', function (): void {
             ->assertCanNotSeeTableRecords($posts->where('content', '!=', $content));
     });
 
-    it('can search posts with relationship', function (): void {
-        $posts = Post::factory()->count(10)->create();
+    it('bounds split search query bindings without discarding excess terms', function (string $searchPath, int $wordCount, array $expectedBindings): void {
+        $component = livewire(PostsTable::class)->instance();
+        $component->getTable()
+            ->columns([
+                TextColumn::make('title')
+                    ->searchable(isIndividual: true)
+                    ->splitIndividualSearchTerms($searchPath === 'column override' ? true : null),
+            ])
+            ->splitSearchTerms($searchPath !== 'column override');
 
-        $author = $posts->first()->author->name;
+        $search = str_repeat('a ', $wordCount - 1) . '0';
+
+        if ($searchPath === 'table') {
+            $component->tableSearch = $search;
+        } else {
+            $component->tableColumnSearches = ['title' => $search];
+        }
+
+        expect($component->getFilteredTableQuery()->getBindings())->toBe($expectedBindings);
+    })->with(['table', 'column', 'column override'])->with([
+        '50 terms' => [50, [...array_fill(0, 49, '%a%'), '%0%']],
+        '51 terms' => [51, ['%' . str_repeat('a ', 50) . '0%']],
+        'many terms' => [2000, ['%' . str_repeat('a ', 500) . '%']],
+        'much larger input' => [100000, ['%' . str_repeat('a ', 500) . '%']],
+    ]);
+
+    it('can search posts with relationship', function (): void {
+        $matchingPost = Post::factory()->create([
+            'author_id' => User::factory()->state(['name' => 'Morgan Ashford']),
+            'title' => 'Project update',
+        ]);
+        $notMatchingPosts = Post::factory()->count(2)->sequence(
+            ['author_id' => User::factory()->state(['name' => 'Morgan Vale'])],
+            ['author_id' => User::factory()->state(['name' => 'Taylor Ashford'])],
+        )->create(['title' => 'Project update']);
 
         livewire(PostsTable::class)
-            ->searchTable($author)
-            ->assertCanSeeTableRecords($posts->where('author.name', $author))
-            ->assertCanNotSeeTableRecords($posts->where('author.name', '!=', $author));
+            ->searchTable('Morgan Ashford')
+            ->assertCanSeeTableRecords([$matchingPost])
+            ->assertCanNotSeeTableRecords($notMatchingPosts);
     });
 
     it('can search posts with JSON column', function (): void {
@@ -353,6 +436,165 @@ describe('searching', function (): void {
             ->assertCanSeeTableRecords($posts->where('author.email', $authorEmail))
             ->assertCanNotSeeTableRecords($posts->where('author.email', '!=', $authorEmail));
     });
+
+    it('can use `splitIndividualSearchTerms(false)` on a column to disable search term splitting for its individual search', function (): void {
+        $exactPhrasePost = Post::factory()->create(['content' => 'ipsum dolor']);
+        $separateWordsPost = Post::factory()->create(['content' => 'ipsum sit dolor']);
+
+        livewire(PostsTableWithColumnIndividualSearchTermSplittingDisabled::class)
+            ->searchTableColumns(['content' => 'ipsum dolor'])
+            ->assertCanSeeTableRecords([$exactPhrasePost])
+            ->assertCanNotSeeTableRecords([$separateWordsPost]);
+    });
+
+    it('splits search terms for an individual column search by default, when the column does not define `splitIndividualSearchTerms()`', function (): void {
+        $exactPhrasePost = Post::factory()->create(['title' => 'ipsum dolor']);
+        $separateWordsPost = Post::factory()->create(['title' => 'ipsum sit dolor']);
+
+        livewire(PostsTableWithColumnIndividualSearchTermSplittingDisabled::class)
+            ->searchTableColumns(['title' => 'ipsum dolor'])
+            ->assertCanSeeTableRecords([$exactPhrasePost, $separateWordsPost]);
+    });
+
+    it('can use `splitIndividualSearchTerms()` on a column to enable search term splitting for its individual search when the table uses `splitSearchTerms(false)`', function (): void {
+        $exactPhrasePost = Post::factory()->create(['content' => 'ipsum dolor']);
+        $separateWordsPost = Post::factory()->create(['content' => 'ipsum sit dolor']);
+
+        livewire(PostsTableWithColumnIndividualSearchTermSplittingEnabled::class)
+            ->searchTableColumns(['content' => 'ipsum dolor'])
+            ->assertCanSeeTableRecords([$exactPhrasePost, $separateWordsPost]);
+    });
+
+    it('does not split search terms for an individual column search when the table uses `splitSearchTerms(false)` and the column does not define `splitIndividualSearchTerms()`', function (): void {
+        $exactPhrasePost = Post::factory()->create(['title' => 'ipsum dolor']);
+        $separateWordsPost = Post::factory()->create(['title' => 'ipsum sit dolor']);
+
+        livewire(PostsTableWithColumnIndividualSearchTermSplittingEnabled::class)
+            ->searchTableColumns(['title' => 'ipsum dolor'])
+            ->assertCanSeeTableRecords([$exactPhrasePost])
+            ->assertCanNotSeeTableRecords([$separateWordsPost]);
+    });
+
+    it('does not leak the `orWhere` of a non-split individual column search across multiple columns past an active filter', function (): void {
+        // The searchable column matches on both `title` and `content`. With `splitSearchTerms(false)`,
+        // the constraint emits `where(title LIKE ?)->orWhere(content LIKE ?)`. If that pair is not
+        // wrapped in its own `where()` group, the trailing `orWhere` escapes the filter group and
+        // re-exposes records the filter excluded.
+        $search = Str::random();
+
+        $publishedMatch = Post::factory()->create([
+            'is_published' => true,
+            'content' => $search,
+        ]);
+
+        $unpublishedMatch = Post::factory()->create([
+            'is_published' => false,
+            'content' => $search,
+        ]);
+
+        livewire(PostsTableWithNonSplitMultiColumnIndividualSearch::class)
+            ->filterTable('is_published')
+            ->searchTableColumns(['title' => $search])
+            ->assertCanSeeTableRecords([$publishedMatch])
+            ->assertCanNotSeeTableRecords([$unpublishedMatch]);
+    });
+
+    it('seeds individually searchable columns whose names collide with JS array properties on mount so `tableColumnSearches` serializes as a JSON object', function (): void {
+        livewire(PostsTableWithReservedJsPropertyColumnSearch::class)
+            ->assertSet('tableColumnSearches', ['length' => '', 'sort' => '']);
+    });
+
+    it('does not seed individually searchable columns whose names do not collide with JS array properties', function (): void {
+        livewire(PostsTableWithReservedJsPropertyColumnSearch::class)
+            ->assertSet('tableColumnSearches', fn (array $tableColumnSearches): bool => ! array_key_exists('title', $tableColumnSearches));
+    });
+
+    it('does not remove a reserved key from `tableColumnSearches` when clearing an individual column search value', function (): void {
+        livewire(PostsTableWithReservedJsPropertyColumnSearch::class)
+            ->set('tableColumnSearches.length', 'foo')
+            ->assertSet('tableColumnSearches.length', 'foo')
+            ->set('tableColumnSearches.length', '')
+            ->assertSet('tableColumnSearches.length', '');
+    });
+
+    it('removes a non-reserved key from `tableColumnSearches` when clearing an individual column search value', function (): void {
+        livewire(PostsTableWithReservedJsPropertyColumnSearch::class)
+            ->set('tableColumnSearches.title', 'foo')
+            ->assertSet('tableColumnSearches.title', 'foo')
+            ->set('tableColumnSearches.title', '')
+            ->assertSet('tableColumnSearches', fn (array $tableColumnSearches): bool => ! array_key_exists('title', $tableColumnSearches));
+    });
+
+    it('keeps reserved keys present in `tableColumnSearches` after resetting all column searches', function (): void {
+        $component = livewire(PostsTableWithReservedJsPropertyColumnSearch::class)
+            ->set('tableColumnSearches.length', 'foo')
+            ->set('tableColumnSearches.sort', 'bar');
+
+        $component->instance()->resetTableColumnSearches();
+
+        expect($component->instance()->tableColumnSearches)->toBe(['length' => '', 'sort' => '']);
+    });
+
+    it('renders, responsively hides, and clears individual column search inputs with associated labels for columns named after JavaScript array properties in the browser', function (): void {
+        Artisan::call('filament:assets');
+
+        $this->actingAs(User::factory()->create());
+
+        Post::factory()->count(3)->create();
+
+        $page = visit('/individual-column-search-browser-test');
+
+        $page
+            ->assertValue('.fi-ta-individual-search-cell-length input', '')
+            ->assertValue('.fi-ta-individual-search-cell-sort input', '')
+            ->assertValue('.fi-ta-individual-search-cell-title input', '')
+            ->resize(375, 812)
+            ->assertScript("(() => { const expectedLabels = { length: 'Length', sort: 'Sort', title: 'Title' }; return Object.entries(expectedLabels).every(([column, label]) => document.querySelector('.fi-ta-individual-search-cell-' + column + ' input').labels[0]?.textContent.trim() === label) })()", true)
+            ->fill('.fi-ta-individual-search-cell-length input', 'foo')
+            ->assertValue('.fi-ta-individual-search-cell-length input', 'foo')
+            ->fill('.fi-ta-individual-search-cell-length input', '')
+            ->assertValue('.fi-ta-individual-search-cell-length input', '')
+            ->resize(700, 812)
+            ->assertMissing('.fi-ta-individual-search-row')
+            ->resize(800, 812)
+            ->assertVisible('.fi-ta-individual-search-row')
+            ->assertNoSmoke()
+            ->assertNoAccessibilityIssues();
+
+        $page->inDarkMode()
+            ->resize(375, 812)
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('scopes column manager checkbox ids to each table in the browser', function (): void {
+        Artisan::call('filament:assets');
+
+        $this->actingAs(User::factory()->create());
+
+        Post::factory()->count(3)->create();
+
+        $page = visit('/column-manager-browser-test');
+
+        $page
+            ->assertPresent('#first-table .fi-ta-header-cell-title')
+            ->assertPresent('#second-table .fi-ta-header-cell-title')
+            // Open the first table's column manager too, so its checkboxes are also rendered when the second manager's labels are clicked.
+            ->click('#first-table button[aria-label="Column manager"]')
+            ->click('#second-table button[aria-label="Column manager"]')
+            // Every rendered column manager checkbox id must be unique, otherwise a label's `for` can activate a checkbox in another table's manager.
+            ->assertScript('new Set(Array.from(document.querySelectorAll(\'.fi-ta-col-manager-label input[type="checkbox"]\')).map((checkbox) => checkbox.id)).size === document.querySelectorAll(\'.fi-ta-col-manager-label input[type="checkbox"]\').length', true)
+            // Clicking the `Title` label must toggle the checkbox in this table's column manager, not the checkbox of the other table's manager that shares the column name.
+            ->click('#second-table .fi-ta-col-manager-label[for$="-title"]')
+            ->assertMissing('#second-table .fi-ta-header-cell-title')
+            ->assertPresent('#first-table .fi-ta-header-cell-title')
+            ->click('#second-table .fi-ta-col-manager-label[for$="-title"]')
+            ->assertPresent('#second-table .fi-ta-header-cell-title')
+            ->assertNoSmoke()
+            ->assertNoAccessibilityIssues();
+
+        $page->inDarkMode()
+            ->assertNoAccessibilityIssues();
+    });
 });
 
 describe('column properties and assertions', function (): void {
@@ -360,6 +602,45 @@ describe('column properties and assertions', function (): void {
         livewire(PostsTable::class)
             ->assertTableColumnVisible('visible')
             ->assertTableColumnHidden('hidden');
+    });
+
+    it('checks only the disabled state of hidden and non-editable columns', function (string $columnName, bool $isDisabled): void {
+        $post = Post::factory()->create();
+
+        Column::configureUsing(
+            fn (Column $column) => $column->disabled($isDisabled),
+            during: fn () => livewire(PostsTable::class)
+                ->{$isDisabled ? 'assertTableColumnDisabled' : 'assertTableColumnEnabled'}($columnName, $post),
+        );
+    })->with(['hidden', 'with_options'])->with([false, true]);
+
+    it('fails `assertTableColumnEnabled()` when disabled', function (): void {
+        $post = Post::factory()->create();
+
+        TextColumn::configureUsing(
+            fn (TextColumn $column) => $column->disabled(),
+            during: fn () => livewire(PostsTable::class)
+                ->assertTableColumnEnabled('title', $post),
+        );
+    })->throws(AssertionFailedError::class);
+
+    it('fails `assertTableColumnDisabled()` when enabled', function (): void {
+        $post = Post::factory()->create();
+
+        livewire(PostsTable::class)
+            ->assertTableColumnDisabled('title', $post);
+    })->throws(AssertionFailedError::class);
+
+    it('accepts a record key in the enabled and disabled column assertions', function (): void {
+        $published = Post::factory()->create(['is_published' => true]);
+        $draft = Post::factory()->create(['is_published' => false]);
+
+        TextColumn::configureUsing(
+            fn (TextColumn $column) => $column->disabled(fn (Post $record): bool => ! $record->is_published),
+            during: fn () => livewire(PostsTable::class)
+                ->assertTableColumnEnabled('title', $published->getKey())
+                ->assertTableColumnDisabled('title', (string) $draft->getKey()),
+        );
     });
 
     it('can call a column action', function (): void {
@@ -377,6 +658,188 @@ describe('column properties and assertions', function (): void {
             ->callTableAction('column-action-object', $post)
             ->assertDispatched('column-action-object-called');
     });
+
+    it('enforces column visibility before mounting or calling an action object', function (bool $isHidden, bool $isGrouped, bool $hasModal): void {
+        $post = Post::factory()->create();
+
+        $component = livewire(ColumnActionsTable::class, compact('isHidden', 'isGrouped', 'hasModal'))
+            ->call('mountAction', 'column-action', [], ['table' => true, 'recordKey' => $post->getKey()]);
+
+        if ($isHidden) {
+            $component->assertNotDispatched('column-action-called')
+                ->assertActionNotMounted()
+                ->call('callMountedAction')
+                ->assertNotDispatched('column-action-called');
+
+            return;
+        }
+
+        if ($hasModal) {
+            $component->assertActionMounted(TestAction::make('column-action')->table($post))
+                ->assertNotDispatched('column-action-called')
+                ->callMountedAction();
+        }
+
+        $component->assertDispatched('column-action-called', recordKey: $post->getKey());
+    })->with([false, true])->with([false, true])->with([false, true]);
+
+    it('evaluates column visibility with the requested record for object and callable actions', function (bool $isCallable): void {
+        $visiblePost = Post::factory()->create(['is_published' => true]);
+        $hiddenPost = Post::factory()->create(['is_published' => false]);
+
+        $component = livewire(ColumnActionsTable::class, ['isDynamic' => true]);
+
+        foreach ([$hiddenPost, $visiblePost, $hiddenPost] as $post) {
+            if ($isCallable) {
+                $component->callTableColumnAction('content', $post);
+            } else {
+                $component->call('mountAction', 'column-action', [], ['table' => true, 'recordKey' => $post->getKey()]);
+            }
+
+            $component->assertActionNotMounted();
+
+            if ($post->is_published) {
+                $component->assertDispatched('column-action-called', recordKey: $post->getKey());
+            } else {
+                $component->assertNotDispatched('column-action-called');
+            }
+        }
+    })->with([false, true]);
+
+    it('enforces nested layout visibility when mounting and submitting a column action object', function (): void {
+        $hiddenPost = Post::factory()->create(['is_published' => false]);
+        $visiblePost = Post::factory()->create(['is_published' => true]);
+        $hiddenAction = TestAction::make('column-action')->table($hiddenPost);
+        $visibleAction = TestAction::make('column-action')->table($visiblePost);
+
+        $component = livewire(ColumnActionsTable::class, ['hasLayout' => true, 'hasModal' => true]);
+
+        $component->mountAction($hiddenAction)
+            ->assertActionNotMounted()
+            ->call('callMountedAction')
+            ->assertNotDispatched('column-action-called');
+
+        $component->set('isHidden', true)
+            ->mountAction($visibleAction)
+            ->assertActionNotMounted()
+            ->call('callMountedAction')
+            ->assertNotDispatched('column-action-called');
+
+        $component->set('isHidden', false)
+            ->mountAction($visibleAction)
+            ->assertActionMounted($visibleAction)
+            ->assertNotDispatched('column-action-called');
+
+        $visiblePost->update(['is_published' => false]);
+
+        $component->call('callMountedAction')
+            ->assertNotDispatched('column-action-called');
+
+        $visiblePost->update(['is_published' => true]);
+
+        $component->unmountAction()
+            ->mountAction($visibleAction)
+            ->assertActionMounted($visibleAction)
+            ->call('callMountedAction')
+            ->assertDispatched('column-action-called', recordKey: $visiblePost->getKey());
+    });
+
+    it('refuses hidden callable column actions', function (): void {
+        $post = Post::factory()->create();
+
+        livewire(ColumnActionsTable::class, ['isHidden' => true])
+            ->callTableColumnAction('content', $post)
+            ->assertNotDispatched('column-action-called');
+    });
+
+    it('does not bypass hidden column availability by omitting the record key', function (): void {
+        livewire(ColumnActionsTable::class, ['isHidden' => true, 'hasModal' => true])
+            ->call('mountAction', 'column-action', [], ['table' => true])
+            ->assertActionNotMounted()
+            ->assertNotDispatched('column-action-called');
+    });
+
+    it('checks column visibility against an action-bound record without a context record key', function (bool $isPublished, bool $isRecordArgumentDependent): void {
+        $post = Post::factory()->create(['is_published' => $isPublished]);
+
+        $component = livewire(ColumnActionsTable::class, ['isDynamic' => true, 'boundRecordKey' => $post->getKey(), 'isRecordArgumentDependent' => $isRecordArgumentDependent])
+            ->call('mountAction', 'column-action', ['post' => $post->getKey()], ['table' => true])
+            ->assertActionNotMounted();
+
+        if ($isPublished) {
+            $component->assertDispatched('column-action-called', recordKey: $post->getKey());
+        } else {
+            $component->assertNotDispatched('column-action-called');
+        }
+    })->with([false, true])->with([false, true]);
+
+    it('rechecks column visibility for the current user before submitting a mounted action', function (): void {
+        $post = Post::factory()->create();
+        $this->actingAs($post->author);
+
+        $component = livewire(ColumnActionsTable::class, ['isUserDependent' => true, 'hasModal' => true])
+            ->mountTableAction('column-action', $post)
+            ->assertActionMounted(TestAction::make('column-action')->table($post));
+
+        $this->actingAs(User::factory()->create());
+
+        $component->call('callMountedAction')
+            ->assertNotDispatched('column-action-called');
+    });
+
+    it('preserves authorization for visible column action objects', function (): void {
+        $post = Post::factory()->create();
+
+        livewire(ColumnActionsTable::class, ['isAuthorized' => false, 'hasModal' => true])
+            ->call('mountAction', 'column-action', [], ['table' => true, 'recordKey' => $post->getKey()])
+            ->assertActionNotMounted()
+            ->call('callMountedAction')
+            ->assertNotDispatched('column-action-called');
+    });
+
+    it('keeps ordinary record actions separate from hidden columns with the same action name', function (): void {
+        $post = Post::factory()->create();
+
+        livewire(ColumnActionsTable::class, ['isHidden' => true, 'hasDuplicateRecordAction' => true])
+            ->callTableAction('column-action', $post)
+            ->assertDispatched('record-action-called', recordKey: $post->getKey())
+            ->assertNotDispatched('column-action-called');
+    });
+
+    it('uses the winning column action when column action names are duplicated', function (bool $isHidden, bool $isActionReused): void {
+        $post = Post::factory()->create();
+        $component = livewire(ColumnActionsTable::class, ['isHidden' => ! $isHidden, 'hasDuplicateColumnAction' => true, 'isActionReused' => $isActionReused])
+            ->call('mountAction', 'column-action', [], ['table' => true, 'recordKey' => $post->getKey()]);
+
+        if ($isHidden) {
+            $component->assertActionNotMounted()->assertNotDispatched('column-action-called')->assertNotDispatched('duplicate-column-action-called');
+        } else {
+            $component->assertDispatched($isActionReused ? 'column-action-called' : 'duplicate-column-action-called');
+        }
+    })->with([false, true])->with([false, true]);
+
+    it('does not carry column ownership into actions reused or cloned on another table', function (bool $isCloned): void {
+        $post = Post::factory()->create();
+        $source = livewire(ColumnActionsTable::class, ['isHidden' => true])->instance();
+        $action = $source->getTable()->getAction('column-action');
+        $calledRecordKeys = [];
+        $action->action(function (Post $record) use (&$calledRecordKeys): void {
+            $calledRecordKeys[] = $record->getKey();
+        });
+        $target = livewire(ColumnActionsTable::class)->instance();
+
+        $target->getTable()->columns([
+            TextColumn::make('title')->action($isCloned ? $action->getClone() : $action),
+        ]);
+        $target->mountAction('column-action', context: ['table' => true, 'recordKey' => $post->getKey()]);
+
+        expect($calledRecordKeys)->toBe([$post->getKey()]);
+
+        $target->getTable()->columns([])->recordActions([$isCloned ? $action->getClone() : $action]);
+        $target->mountAction('column-action', context: ['table' => true, 'recordKey' => $post->getKey()]);
+
+        expect($calledRecordKeys)->toBe([$post->getKey(), $post->getKey()]);
+    })->with([false, true]);
 
     it('can state whether a column has the correct value with Eloquent records', function (): void {
         $post = Post::factory()->create();
@@ -554,16 +1017,6 @@ describe('column properties and assertions', function (): void {
             }, $publishedPost);
     });
 
-    it('can automatically detect boolean cast attribute in icon column', function (): void {
-        $post = Post::factory()
-            ->create(['is_published' => false]);
-
-        livewire(PostsTable::class)
-            ->assertTableColumnExists('is_published', function (IconColumn $column) {
-                return $column->isBoolean();
-            }, $post);
-    });
-
     it('can toggle all table columns', function (): void {
         Post::factory()->create();
 
@@ -579,6 +1032,104 @@ describe('column properties and assertions', function (): void {
 });
 
 describe('relationship columns', function (): void {
+    it('injects the correct related model throughout every relationship item rendering path', function (): void {
+        $team = Team::factory()->create(['name' => 'Framework team']);
+        $users = collect([
+            User::factory()->create([
+                'name' => '',
+                'email' => 'first@example.com',
+                'json' => ['color' => '#ff0000', 'duplicate' => '', 'icon' => 'first', 'image' => 'https://example.com/first.jpg'],
+            ]),
+            User::factory()->create([
+                'name' => 'Duplicate name',
+                'email' => 'second@example.com',
+                'json' => ['color' => '#00ff00', 'duplicate' => 'Duplicate', 'icon' => 'second', 'image' => 'https://example.com/second.jpg'],
+            ]),
+            User::factory()->create([
+                'name' => 'Duplicate name',
+                'email' => 'third@example.com',
+                'json' => ['color' => '#0000ff', 'duplicate' => 'Duplicate', 'icon' => 'third', 'image' => 'https://example.com/third.jpg'],
+            ]),
+            User::factory()->create([
+                'name' => 'Unique name',
+                'email' => 'fourth@example.com',
+                'json' => ['color' => '#ffff00', 'duplicate' => 'Unique', 'icon' => 'fourth', 'image' => 'https://example.com/fourth.jpg'],
+            ]),
+        ]);
+
+        $team->users()->attach($users);
+
+        livewire(RenderColumnsWithRelatedRecords::class)
+            ->assertSuccessful()
+            ->assertSeeText('Framework team:second@example.com:Duplicate name')
+            ->assertSeeText('Framework team:third@example.com:Duplicate name')
+            ->assertSeeHtml('href="/users/' . $users[1]->getKey() . '"')
+            ->assertSeeHtml('href="/users/' . $users[2]->getKey() . '"')
+            ->assertSeeText($users->map(fn (User $user): string => "{$user->getKey()}:{$user->email}:{$user->email}")->implode(', '))
+            ->assertSeeText('distinct:second@example.com:Duplicate')
+            ->assertDontSeeText('distinct:third@example.com:Duplicate')
+            ->assertSeeText('distinct:fourth@example.com:Unique')
+            ->assertSeeHtml('alt="image-' . $users[0]->getKey() . '-' . $users[0]->json['image'] . '"')
+            ->assertSeeHtml('alt="image-' . $users[1]->getKey() . '-' . $users[1]->json['image'] . '"')
+            ->assertDontSeeHtml('alt="image-' . $users[2]->getKey() . '-' . $users[2]->json['image'] . '"')
+            ->assertSeeHtml('icon-' . $users[2]->getKey())
+            ->assertSeeHtml('color-' . $users[2]->getKey())
+            ->assertSeeHtml('copy-' . $users[2]->getKey());
+    });
+
+    it('can output the state of a nested relationship through a `MorphTo` relationship', function (): void {
+        $team = Team::factory()->create(['name' => 'Team Alpha']);
+        $user = User::factory()->create([
+            'name' => 'Alice',
+            'team_id' => $team->id,
+        ]);
+        $image = Image::factory()->for($user, 'imageable')->create();
+
+        livewire(ImagesTable::class)
+            ->assertTableColumnStateSet('imageable.team.name', 'Team Alpha', $image)
+            ->assertTableColumnStateNotSet('imageable.team.name', 'Alice', $image)
+            ->assertTableColumnFormattedStateSet('imageable.team.name', 'Team Alpha', $image)
+            ->assertTableColumnFormattedStateNotSet('imageable.team.name', 'Alice', $image);
+    });
+
+    it('can output the state of multiple nested relationships through the same `MorphTo` relationship', function (): void {
+        $company = Company::factory()->create(['name' => 'Acme Corporation']);
+        $team = Team::factory()->create([
+            'name' => 'Team Alpha',
+            'company_id' => $company->id,
+        ]);
+        $user = User::factory()->create([
+            'name' => 'Alice',
+            'team_id' => $team->id,
+        ]);
+        $image = Image::factory()->for($user, 'imageable')->create();
+
+        livewire(ImagesTable::class)
+            ->assertTableColumnStateSet('imageable.team.name', 'Team Alpha', $image)
+            ->assertTableColumnStateSet('imageable.company.name', 'Acme Corporation', $image);
+    });
+
+    it('can output the state of nested relationships through a `MorphTo` relationship with mixed related model types', function (): void {
+        $userCompany = Company::factory()->create(['name' => 'Acme Corporation']);
+        $team = Team::factory()->create(['company_id' => $userCompany->id]);
+        $user = User::factory()->create([
+            'name' => 'Alice',
+            'team_id' => $team->id,
+        ]);
+        $userImage = Image::factory()->for($user, 'imageable')->create();
+
+        $profileCompany = Company::factory()->create(['name' => 'Globex Corporation']);
+        $profile = Profile::factory()->create([
+            'user_id' => $user->id,
+            'company_id' => $profileCompany->id,
+        ]);
+        $profileImage = Image::factory()->for($profile, 'imageable')->create();
+
+        livewire(ImagesTable::class)
+            ->assertTableColumnStateSet('imageable.company.name', 'Acme Corporation', $userImage)
+            ->assertTableColumnStateSet('imageable.company.name', 'Globex Corporation', $profileImage);
+    });
+
     it('can search and sort by relationship column when both tables have the same column name', function (): void {
         $teamAlpha = Team::factory()->create(['name' => 'Team Alpha']);
         $teamBeta = Team::factory()->create(['name' => 'Team Beta']);
@@ -646,14 +1197,14 @@ describe('relationship columns', function (): void {
     });
 
     it('can sort records with `BelongsTo` -> `HasOne` relationship', function (): void {
-        Post::factory()->count(5)->state(fn (): array => [
-            'author_id' => User::factory()->has(
-                Profile::factory()->state(fn (): array => [
-                    'bio' => fake()->sentence(),
-                ]),
-                'profile'
-            ),
-        ])->create();
+        foreach (['Charlie', 'Alpha', 'Echo', 'Bravo', 'Delta'] as $bio) {
+            Post::factory()->create([
+                'author_id' => User::factory()->has(
+                    Profile::factory()->state(['bio' => $bio]),
+                    'profile'
+                ),
+            ]);
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -676,7 +1227,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -687,14 +1238,16 @@ describe('relationship columns', function (): void {
     });
 
     it('can sort records with `BelongsTo` -> `HasOne` -> `BelongsTo` relationship', function (): void {
-        Post::factory()->count(5)->state(fn (): array => [
-            'author_id' => User::factory()->has(
-                Profile::factory()->state(fn (): array => [
-                    'company_id' => Company::factory(),
-                ]),
-                'profile'
-            ),
-        ])->create();
+        foreach (['Charlie', 'Alpha', 'Echo', 'Bravo', 'Delta'] as $companyName) {
+            Post::factory()->create([
+                'author_id' => User::factory()->has(
+                    Profile::factory()->state([
+                        'company_id' => Company::factory()->state(['name' => $companyName]),
+                    ]),
+                    'profile'
+                ),
+            ]);
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -719,7 +1272,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -801,7 +1354,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('profiles.user_id', 'users.id')
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -845,7 +1398,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('profiles.user_id', 'users.id')
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -923,7 +1476,7 @@ describe('relationship columns', function (): void {
                     ->where('images.imageable_type', User::class)
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -969,7 +1522,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1018,7 +1571,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1277,11 +1830,13 @@ describe('relationship columns', function (): void {
     });
 
     it('can sort records with `BelongsToThrough` relationship', function (): void {
-        Post::factory()->count(5)->state(fn (): array => [
-            'author_id' => User::factory()->state([
-                'team_id' => Team::factory(),
-            ]),
-        ])->create();
+        foreach (['Charlie', 'Alpha', 'Echo', 'Bravo', 'Delta'] as $teamName) {
+            Post::factory()->create([
+                'author_id' => User::factory()->state([
+                    'team_id' => Team::factory()->state(['name' => $teamName]),
+                ]),
+            ]);
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -1304,7 +1859,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1353,13 +1908,15 @@ describe('relationship columns', function (): void {
     });
 
     it('can sort records with nested `BelongsToThrough` -> `BelongsTo` relationship', function (): void {
-        Post::factory()->count(5)->state(fn (): array => [
-            'author_id' => User::factory()->state([
-                'team_id' => Team::factory()->state([
-                    'company_id' => Company::factory(),
+        foreach (['Charlie', 'Alpha', 'Echo', 'Bravo', 'Delta'] as $companyName) {
+            Post::factory()->create([
+                'author_id' => User::factory()->state([
+                    'team_id' => Team::factory()->state([
+                        'company_id' => Company::factory()->state(['name' => $companyName]),
+                    ]),
                 ]),
-            ]),
-        ])->create();
+            ]);
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -1384,7 +1941,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1440,13 +1997,15 @@ describe('relationship columns', function (): void {
     });
 
     it('can sort records with `BelongsTo` -> `BelongsToThrough` relationship', function (): void {
-        Post::factory()->count(5)->state(fn (): array => [
-            'author_id' => User::factory()->state([
-                'team_id' => Team::factory()->state([
-                    'company_id' => Company::factory(),
+        foreach (['Charlie', 'Alpha', 'Echo', 'Bravo', 'Delta'] as $companyName) {
+            Post::factory()->create([
+                'author_id' => User::factory()->state([
+                    'team_id' => Team::factory()->state([
+                        'company_id' => Company::factory()->state(['name' => $companyName]),
+                    ]),
                 ]),
-            ]),
-        ])->create();
+            ]);
+        }
 
         $sortedAsc = Post::query()
             ->orderBy(
@@ -1471,7 +2030,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1558,7 +2117,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('profiles.user_id', 'users.id')
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -1648,7 +2207,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('profiles.user_id', 'users.id')
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -1713,7 +2272,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1813,7 +2372,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('profiles.user_id', 'users.id')
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -1899,7 +2458,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('users.id', 'posts.author_id')
                     ->limit(1)
             )
-            ->orderBy('posts.id')
+            ->orderByDesc('posts.id')
             ->get();
 
         livewire(PostsTable::class)
@@ -1942,7 +2501,7 @@ describe('relationship columns', function (): void {
                     ->where('posts.is_published', true)
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -1993,7 +2552,7 @@ describe('relationship columns', function (): void {
                     ->whereColumn('profiles.user_id', 'users.id')
                     ->limit(1)
             )
-            ->orderBy('users.id')
+            ->orderByDesc('users.id')
             ->get();
 
         livewire(UsersTable::class)
@@ -2054,3 +2613,121 @@ it('can search records using table-level searchable columns with relationship ca
         ->assertCanSeeTableRecords($matchingPosts)
         ->assertCanNotSeeTableRecords($nonMatchingPosts);
 });
+
+class ColumnActionsTable extends PostsTable
+{
+    public bool $isHidden = false;
+
+    public bool $isGrouped = false;
+
+    public bool $hasLayout = false;
+
+    public bool $hasModal = false;
+
+    public bool $isDynamic = false;
+
+    public bool $isUserDependent = false;
+
+    public bool $isAuthorized = true;
+
+    public bool $hasDuplicateRecordAction = false;
+
+    public bool $hasDuplicateColumnAction = false;
+
+    public bool $isActionReused = false;
+
+    public ?int $boundRecordKey = null;
+
+    public bool $isRecordArgumentDependent = false;
+
+    public function table(Table $table): Table
+    {
+        $isHidden = fn (?Post $record): bool => $this->isHidden
+            || ($this->isDynamic && ($record?->is_published === false))
+            || ($this->isUserDependent && (auth()->id() !== $record?->author_id));
+        $callback = fn (Post $record) => $this->dispatch('column-action-called', recordKey: $record->getKey());
+        $action = Action::make('column-action')
+            ->requiresConfirmation($this->hasModal)
+            ->authorize($this->isAuthorized)
+            ->record($this->isRecordArgumentDependent
+                ? static fn (array $arguments): ?Post => Post::find($arguments['post'] ?? null)
+                : ($this->boundRecordKey ? Post::find($this->boundRecordKey) : null))
+            ->action($callback);
+        $columns = [
+            TextColumn::make('title')
+                ->hidden($this->hasLayout ? false : $isHidden)
+                ->action($action),
+            TextColumn::make('content')->hidden($this->hasLayout ? false : $isHidden)->action($callback),
+        ];
+
+        if ($this->hasDuplicateColumnAction) {
+            $columns[] = TextColumn::make('rating')
+                ->hidden(! $this->isHidden)
+                ->action($this->isActionReused ? $action : Action::make('column-action')->action(fn () => $this->dispatch('duplicate-column-action-called')));
+        }
+
+        if ($this->hasLayout) {
+            $columns = [
+                Tables\Columns\Layout\Stack::make([
+                    Tables\Columns\Layout\Split::make($columns)
+                        ->hidden(static fn (?Post $record): bool => $record?->is_published === false),
+                ])->hidden(fn (): bool => $this->isHidden),
+            ];
+        }
+
+        return $table->query(Post::query())
+            ->columns($this->isGrouped ? [Tables\Columns\ColumnGroup::make('Post', $columns)] : $columns)
+            ->recordActions($this->hasDuplicateRecordAction ? [
+                Action::make('column-action')->action(fn (Post $record) => $this->dispatch('record-action-called', recordKey: $record->getKey())),
+            ] : []);
+    }
+}
+
+class RenderColumnsWithRelatedRecords extends Component implements HasActions, HasSchemas, Tables\Contracts\HasTable
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+    use Tables\Concerns\InteractsWithTable;
+
+    public function table(Table $table): Table
+    {
+        return $table->query(Team::query()->with([
+            'users' => static fn ($query) => $query->orderBy('users.id'),
+        ]))->columns([
+            TextColumn::make('users.name')
+                ->badge()
+                ->colors(static fn (string $state, User $relatedRecord): array => [
+                    'success' => static fn (string $state, User $relatedRecord): bool => $state === $relatedRecord->name,
+                ])
+                ->icons(static fn (string $state, User $relatedRecord): array => [
+                    'heroicon-o-check' => static fn (string $state, User $relatedRecord): bool => $state === $relatedRecord->name,
+                ])
+                ->formatStateUsing(static fn (Team $record, User $relatedRecord, string $state): string => "{$record->name}:{$relatedRecord->email}:{$state}")
+                ->url(static fn (string $state, User $relatedRecord): string => ($state === $relatedRecord->name) ? "/users/{$relatedRecord->getKey()}" : '/invalid')
+                ->tooltip(static fn (string $state, User $relatedRecord): string => "text-{$relatedRecord->getKey()}-{$state}"),
+            TextColumn::make('users.email')
+                ->copyable()
+                ->prefix(static fn (string $state, User $relatedRecord): string => "{$relatedRecord->getKey()}:{$state}:"),
+            TextColumn::make('users.json.duplicate')
+                ->distinctList()
+                ->badge()
+                ->formatStateUsing(static fn (User $relatedRecord, string $state): string => "distinct:{$relatedRecord->email}:{$state}"),
+            ImageColumn::make('users.json.image')
+                ->limit(2)
+                ->checkFileExistence(static fn (string $state, User $relatedRecord): bool => $state !== $relatedRecord->json['image'])
+                ->alt(static fn (string $state, User $relatedRecord): string => "image-{$relatedRecord->getKey()}-{$state}"),
+            IconColumn::make('users.json.icon')
+                ->icon(Heroicon::Check)
+                ->tooltip(static fn (string $state, User $relatedRecord): string => "icon-{$relatedRecord->getKey()}-{$state}"),
+            ColorColumn::make('users.json.color')
+                ->copyable(static fn (string $state, User $relatedRecord): bool => $state === $relatedRecord->json['color'])
+                ->copyableState(static fn (string $state, User $relatedRecord): string => "copy-{$relatedRecord->getKey()}-{$state}")
+                ->tooltip(static fn (string $state, User $relatedRecord): string => "color-{$relatedRecord->getKey()}-{$state}"),
+        ]);
+    }
+
+    public function render(): View
+    {
+        return view('livewire.table');
+    }
+}

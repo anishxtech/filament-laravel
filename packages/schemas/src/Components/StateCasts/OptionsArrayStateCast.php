@@ -5,9 +5,14 @@ namespace Filament\Schemas\Components\StateCasts;
 use BackedEnum;
 use Filament\Schemas\Components\StateCasts\Contracts\StateCast;
 use Illuminate\Support\Arr;
+use Stringable;
 
 class OptionsArrayStateCast implements StateCast
 {
+    public function __construct(
+        protected bool $shouldCastToInteger = true,
+    ) {}
+
     /**
      * @return array<string | int>
      */
@@ -24,43 +29,57 @@ class OptionsArrayStateCast implements StateCast
         /** @var array<mixed> $state */
         $state = Arr::wrap($state);
 
-        return array_reduce(
-            $state,
-            function (array $carry, $stateItem): array {
-                if (blank($stateItem)) {
-                    return $carry;
-                }
+        $items = [];
 
-                if ($stateItem instanceof BackedEnum) {
-                    $stateItem = $stateItem->value;
-                }
+        foreach ($state as $stateItem) {
+            if (blank($stateItem)) {
+                continue;
+            }
+
+            // Each option must be a scalar or `BackedEnum`. Other values, such as nested
+            // arrays, are skipped, as `strval()` below would throw a `TypeError`.
+            if ((! is_scalar($stateItem)) && (! $stateItem instanceof BackedEnum) && (! $stateItem instanceof Stringable)) {
+                continue;
+            }
+
+            if ($stateItem instanceof BackedEnum) {
+                $stateItem = $stateItem->value;
+            }
+
+            if ($stateItem instanceof Stringable) {
+                $stateItem = (string) $stateItem;
+            }
+
+            if (! $this->shouldCastToInteger) {
+                $items[] = strval($stateItem);
+
+                continue;
+            }
+
+            if (
+                is_int($stateItem)
+                || (
+                    is_string($stateItem)
+                    && ctype_digit($stateItem)
+                    && (($stateItem === '0') || (! str($stateItem)->startsWith('0')))
+                )
+            ) {
+                $max = (string) PHP_INT_MAX;
 
                 if (
-                    is_int($stateItem)
-                    || (
-                        is_string($stateItem)
-                        && ctype_digit($stateItem)
-                        && (($stateItem === '0') || (! str($stateItem)->startsWith('0')))
-                    )
+                    (strlen($stateItem) > strlen($max)) ||
+                    ((strlen($stateItem) === strlen($max)) && (strcmp($stateItem, $max) > 0))
                 ) {
-                    $max = (string) PHP_INT_MAX;
-
-                    if (
-                        (strlen($stateItem) > strlen($max)) ||
-                        ((strlen($stateItem) === strlen($max)) && (strcmp($stateItem, $max) > 0))
-                    ) {
-                        $carry[] = strval($stateItem);
-                    } else {
-                        $carry[] = intval($stateItem);
-                    }
+                    $items[] = strval($stateItem);
                 } else {
-                    $carry[] = strval($stateItem);
+                    $items[] = intval($stateItem);
                 }
+            } else {
+                $items[] = strval($stateItem);
+            }
+        }
 
-                return $carry;
-            },
-            initial: [],
-        );
+        return $items;
     }
 
     /**
@@ -79,22 +98,26 @@ class OptionsArrayStateCast implements StateCast
         /** @var array<mixed> $state */
         $state = Arr::wrap($state);
 
-        return array_reduce(
-            $state,
-            function (array $carry, $stateItem): array {
-                if (blank($stateItem)) {
-                    return $carry;
-                }
+        $items = [];
 
-                if ($stateItem instanceof BackedEnum) {
-                    $stateItem = $stateItem->value;
-                }
+        foreach ($state as $stateItem) {
+            if (blank($stateItem)) {
+                continue;
+            }
 
-                $carry[] = strval($stateItem);
+            // Each option must be a scalar or `BackedEnum`. Other values, such as nested
+            // arrays, are skipped, as `strval()` below would throw a `TypeError`.
+            if ((! is_scalar($stateItem)) && (! $stateItem instanceof BackedEnum) && (! $stateItem instanceof Stringable)) {
+                continue;
+            }
 
-                return $carry;
-            },
-            initial: [],
-        );
+            if ($stateItem instanceof BackedEnum) {
+                $stateItem = $stateItem->value;
+            }
+
+            $items[] = strval($stateItem);
+        }
+
+        return $items;
     }
 }

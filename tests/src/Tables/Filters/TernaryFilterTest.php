@@ -10,6 +10,7 @@ use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Tables;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Filament\Tests\Fixtures\Models\Article;
 use Filament\Tests\Fixtures\Models\Post;
 use Filament\Tests\Tables\TestCase;
 use Illuminate\Contracts\View\View;
@@ -19,20 +20,57 @@ use function Filament\Tests\livewire;
 
 uses(TestCase::class);
 
-it('can set `trueLabel()` and get with `getTrueLabel()`', function (): void {
-    expect(TernaryFilter::make('is_published')->trueLabel('Yes')->getTrueLabel())->toBe('Yes');
+describe('true label', function (): void {
+    it('can set `trueLabel()` and get with `getTrueLabel()`', function (): void {
+        expect(TernaryFilter::make('is_published')->trueLabel('Yes')->getTrueLabel())->toBe('Yes');
+    });
+
+    it('can set `trueLabel()` with a `Closure` and get with `getTrueLabel()`', function (): void {
+        expect(TernaryFilter::make('is_published')->trueLabel(static fn (): string => 'Yes')->getTrueLabel())->toBe('Yes');
+    });
 });
 
-it('can set `falseLabel()` and get with `getFalseLabel()`', function (): void {
-    expect(TernaryFilter::make('is_published')->falseLabel('No')->getFalseLabel())->toBe('No');
+describe('false label', function (): void {
+    it('can set `falseLabel()` and get with `getFalseLabel()`', function (): void {
+        expect(TernaryFilter::make('is_published')->falseLabel('No')->getFalseLabel())->toBe('No');
+    });
+
+    it('can set `falseLabel()` with a `Closure` and get with `getFalseLabel()`', function (): void {
+        expect(TernaryFilter::make('is_published')->falseLabel(static fn (): string => 'No')->getFalseLabel())->toBe('No');
+    });
 });
 
-it('can set `trueLabel()` with a closure and get with `getTrueLabel()`', function (): void {
-    expect(TernaryFilter::make('is_published')->trueLabel(static fn (): string => 'Yes')->getTrueLabel())->toBe('Yes');
+describe('default state', function (): void {
+    it('converts boolean `true` default to `1`', function (): void {
+        $filter = TernaryFilter::make('is_published')
+            ->default(true);
+
+        expect($filter->getDefaultState())->toBe(1);
+    });
+
+    it('converts boolean `false` default to `0`', function (): void {
+        $filter = TernaryFilter::make('is_published')
+            ->default(false);
+
+        expect($filter->getDefaultState())->toBe(0);
+    });
+
+    it('passes through non-boolean default unchanged', function (): void {
+        $filter = TernaryFilter::make('is_published')
+            ->default(null);
+
+        expect($filter->getDefaultState())->toBeNull();
+    });
 });
 
-it('can set `falseLabel()` with a closure and get with `getFalseLabel()`', function (): void {
-    expect(TernaryFilter::make('is_published')->falseLabel(static fn (): string => 'No')->getFalseLabel())->toBe('No');
+describe('form field', function (): void {
+    it('returns a `Select` component from `getFormField()`', function (): void {
+        $filter = TernaryFilter::make('is_published');
+
+        $field = $filter->getFormField();
+
+        expect($field)->toBeInstanceOf(Select::class);
+    });
 });
 
 it('can render table with `TernaryFilter`', function (): void {
@@ -103,36 +141,40 @@ describe('`nullable()` filtering', function (): void {
     });
 });
 
-describe('`getDefaultState()` logic', function (): void {
-    it('converts boolean `true` default to `1`', function (): void {
-        $filter = TernaryFilter::make('is_published')
-            ->default(true);
+describe('joined queries', function (): void {
+    it('can filter records where boolean is `true` or `false` when the table query joins a table with the same column', function (): void {
+        $posts = Post::factory()->count(10)->create();
 
-        expect($filter->getDefaultState())->toBe(1);
+        foreach ($posts as $post) {
+            Article::factory()->create([
+                'author_id' => $post->author_id,
+                'is_published' => ! $post->is_published,
+            ]);
+        }
+
+        $publishedPosts = $posts->where('is_published', true);
+        $unpublishedPosts = $posts->where('is_published', false);
+
+        livewire(TestTableWithTernaryFiltersOnJoinedQuery::class)
+            ->filterTable('is_published', 1)
+            ->assertCanSeeTableRecords($publishedPosts)
+            ->assertCanNotSeeTableRecords($unpublishedPosts)
+            ->filterTable('is_published', 0)
+            ->assertCanSeeTableRecords($unpublishedPosts)
+            ->assertCanNotSeeTableRecords($publishedPosts);
     });
 
-    it('converts boolean `false` default to `0`', function (): void {
-        $filter = TernaryFilter::make('is_published')
-            ->default(false);
+    it('can filter records where attribute is null or not null when the table query joins a table with the same column', function (): void {
+        $postsWithAuthor = Post::factory()->count(3)->create();
+        $postsWithoutAuthor = Post::factory()->count(2)->create(['author_id' => null]);
 
-        expect($filter->getDefaultState())->toBe(0);
-    });
-
-    it('passes through non-boolean default unchanged', function (): void {
-        $filter = TernaryFilter::make('is_published')
-            ->default(null);
-
-        expect($filter->getDefaultState())->toBeNull();
-    });
-});
-
-describe('`getFormField()`', function (): void {
-    it('returns a `Select` component', function (): void {
-        $filter = TernaryFilter::make('is_published');
-
-        $field = $filter->getFormField();
-
-        expect($field)->toBeInstanceOf(Select::class);
+        livewire(TestTableWithTernaryFiltersOnJoinedQuery::class)
+            ->filterTable('author_id', 1)
+            ->assertCanSeeTableRecords($postsWithAuthor)
+            ->assertCanNotSeeTableRecords($postsWithoutAuthor)
+            ->filterTable('author_id', 0)
+            ->assertCanSeeTableRecords($postsWithoutAuthor)
+            ->assertCanNotSeeTableRecords($postsWithAuthor);
     });
 });
 
@@ -179,6 +221,36 @@ class TestTableWithTernaryFilter extends Component implements HasActions, HasSch
             ])
             ->filters([
                 TernaryFilter::make('is_published'),
+            ]);
+    }
+
+    public function render(): View
+    {
+        return view('livewire.table');
+    }
+}
+
+class TestTableWithTernaryFiltersOnJoinedQuery extends Component implements HasActions, HasSchemas, Tables\Contracts\HasTable
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+    use Tables\Concerns\InteractsWithTable;
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->query(
+                Post::query()
+                    ->leftJoin('articles', 'articles.author_id', '=', 'posts.author_id')
+                    ->select('posts.*'),
+            )
+            ->columns([
+                Tables\Columns\TextColumn::make('title'),
+            ])
+            ->filters([
+                TernaryFilter::make('is_published'),
+                TernaryFilter::make('author_id')
+                    ->nullable(),
             ]);
     }
 

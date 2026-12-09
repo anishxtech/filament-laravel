@@ -1,10 +1,13 @@
 <?php
 
+use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Schemas\Components\StateCasts\OptionStateCast;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
@@ -14,10 +17,25 @@ use Filament\Tests\Fixtures\Models\Company;
 use Filament\Tests\Fixtures\Models\Post;
 use Filament\Tests\Fixtures\Models\Team;
 use Filament\Tests\Fixtures\Models\User;
+use Filament\Tests\Fixtures\Models\UserWithEnumTeam;
+use Filament\Tests\Fixtures\Models\UserWithNativeQueryBuilder;
+use Filament\Tests\Fixtures\Pages\SelectBrowserTest;
 use Filament\Tests\TestCase;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema as DatabaseSchema;
+use Illuminate\Support\HtmlString;
+use Illuminate\Support\Js;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 
 use function Filament\Tests\livewire;
@@ -26,6 +44,815 @@ uses(TestCase::class);
 
 beforeEach(function (): void {
     Artisan::call('filament:assets');
+});
+
+describe('configuration', function (): void {
+    describe('`boolean()`', function (): void {
+        it('can set `boolean()` options', function (): void {
+            $select = Select::make('active')
+                ->boolean();
+
+            $options = $select->getOptions();
+
+            expect($options)->toHaveCount(2);
+            expect($options[1])->toBe('Yes');
+            expect($options[0])->toBe('No');
+        });
+
+        it('can set custom labels for `boolean()`', function (): void {
+            $select = Select::make('active')
+                ->boolean(trueLabel: 'Enabled', falseLabel: 'Disabled');
+
+            $options = $select->getOptions();
+
+            expect($options[1])->toBe('Enabled');
+            expect($options[0])->toBe('Disabled');
+        });
+
+        it('can set `boolean()` with custom `$placeholder`', function (): void {
+            $select = Select::make('active')
+                ->boolean(placeholder: 'Choose...');
+
+            $options = $select->getOptions();
+
+            expect($options)->toHaveCount(2);
+            expect($select->getPlaceholder())->toBe('Choose...');
+        });
+    });
+
+    describe('dropdown properties', function (): void {
+        it('can set `reorderable()`', function (): void {
+            $select = Select::make('items');
+
+            expect($select->isReorderable())->toBeFalse();
+
+            $select->reorderable();
+
+            expect($select->isReorderable())->toBeTrue();
+        });
+
+        it('can set `position()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getPosition())->toBeNull();
+
+            $select->position('bottom');
+
+            expect($select->getPosition())->toBe('bottom');
+        });
+
+        it('can set `forceSearchCaseInsensitive()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->isSearchForcedCaseInsensitive())->toBeNull();
+
+            $select->forceSearchCaseInsensitive();
+
+            expect($select->isSearchForcedCaseInsensitive())->toBeTrue();
+        });
+
+        it('can disable `wrapOptionLabels()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->canOptionLabelsWrap())->toBeTrue();
+
+            $select->wrapOptionLabels(false);
+
+            expect($select->canOptionLabelsWrap())->toBeFalse();
+        });
+
+        it('can set `dynamicOptions()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->hasDynamicOptions())->toBeFalse();
+
+            $select->dynamicOptions();
+
+            expect($select->hasDynamicOptions())->toBeTrue();
+        });
+
+        it('can set `maxItemsMessage()`', function (): void {
+            $select = Select::make('items')
+                ->multiple()
+                ->maxItemsMessage('Too many items');
+
+            expect($select->getMaxItemsMessage())->toBe('Too many items');
+        });
+    });
+
+    describe('option actions', function (): void {
+        it('returns `createOption` for `getCreateOptionActionName()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getCreateOptionActionName())->toBe('createOption');
+        });
+
+        it('returns `editOption` for `getEditOptionActionName()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getEditOptionActionName())->toBe('editOption');
+        });
+
+        it('returns `false` for `hasCreateOptionActionFormSchema()` by default', function (): void {
+            $select = Select::make('category');
+
+            expect($select->hasCreateOptionActionFormSchema())->toBeFalse();
+        });
+
+        it('returns `true` for `hasCreateOptionActionFormSchema()` when set', function (): void {
+            $select = Select::make('category')
+                ->createOptionForm([
+                    TextInput::make('name'),
+                ]);
+
+            expect($select->hasCreateOptionActionFormSchema())->toBeTrue();
+        });
+
+        it('returns `false` for `hasEditOptionActionFormSchema()` by default', function (): void {
+            $select = Select::make('category');
+
+            expect($select->hasEditOptionActionFormSchema())->toBeFalse();
+        });
+
+        it('returns `true` for `hasEditOptionActionFormSchema()` when set', function (): void {
+            $select = Select::make('category')
+                ->editOptionForm([
+                    TextInput::make('name'),
+                ]);
+
+            expect($select->hasEditOptionActionFormSchema())->toBeTrue();
+        });
+
+        it('can set `createOptionUsing()` and retrieve with `getCreateOptionUsing()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getCreateOptionUsing())->toBeNull();
+
+            $callback = static fn (array $data): int => 1;
+            $select->createOptionUsing($callback);
+
+            expect($select->getCreateOptionUsing())->toBe($callback);
+        });
+
+        it('can set `updateOptionUsing()` and retrieve with `getUpdateOptionUsing()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getUpdateOptionUsing())->toBeNull();
+
+            $callback = static function (array $data): void {};
+            $select->updateOptionUsing($callback);
+
+            expect($select->getUpdateOptionUsing())->toBe($callback);
+        });
+
+        it('can set `createOptionModalHeading()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getCreateOptionModalHeading())->toBeNull();
+
+            $select->createOptionModalHeading('New Category');
+
+            expect($select->getCreateOptionModalHeading())->toBe('New Category');
+        });
+
+        it('can set `editOptionModalHeading()`', function (): void {
+            $select = Select::make('category');
+
+            expect($select->getEditOptionModalHeading())->toBeNull();
+
+            $select->editOptionModalHeading('Edit Category');
+
+            expect($select->getEditOptionModalHeading())->toBe('Edit Category');
+        });
+
+        it('reapplies global scopes when resolving the `editOption` action', function (): void {
+            $globalScopes = Team::getAllGlobalScopes();
+
+            try {
+                Team::addGlobalScope('name', static fn (Builder $query): Builder => $query->where('name', 'like', 'Alpha%'));
+
+                $team = Team::factory()->create(['name' => 'Alpha Team']);
+                $user = User::factory()->create(['team_id' => $team->getKey()])->load('team');
+
+                livewire(SelectWithEditableBelongsToRelationship::class, ['record' => $user])
+                    ->assertFormComponentExists('team_id', function (Select $component) use ($team): bool {
+                        expect($component->getSelectedRecord()?->is($team))->toBeTrue();
+
+                        $editOptionAction = $component->getEditOptionAction()?->schemaComponent($component);
+
+                        $team->update(['name' => 'Beta Team']);
+                        $component->getLivewire()->mountedActions = [[
+                            'name' => $component->getEditOptionActionName(),
+                            'context' => $editOptionAction?->getContext() ?? [],
+                        ]];
+                        $component->getEditOptionAction();
+
+                        expect($component->getSelectedRecord())->toBeNull();
+
+                        return true;
+                    });
+            } finally {
+                Team::setAllGlobalScopes($globalScopes);
+            }
+        });
+
+        it('reapplies global scopes when resolving a nested action within the `editOption` action', function (): void {
+            $globalScopes = Team::getAllGlobalScopes();
+
+            try {
+                Team::addGlobalScope('name', static fn (Builder $query): Builder => $query->where('name', 'like', 'Alpha%'));
+
+                $team = Team::factory()->create(['name' => 'Alpha Team']);
+                $user = User::factory()->create(['team_id' => $team->getKey()])->load('team');
+
+                livewire(SelectWithEditableBelongsToRelationship::class, ['record' => $user])
+                    ->assertFormComponentExists('team_id', function (Select $component) use ($team): bool {
+                        expect($component->getSelectedRecord()?->is($team))->toBeTrue();
+
+                        $editOptionAction = $component->getEditOptionAction()?->schemaComponent($component);
+
+                        $team->update(['name' => 'Beta Team']);
+                        $component->getLivewire()->mountedActions = [
+                            [
+                                'name' => $component->getEditOptionActionName(),
+                                'context' => $editOptionAction?->getContext() ?? [],
+                            ],
+                            [
+                                'name' => 'nestedAction',
+                                'context' => ['schemaComponent' => 'mountedActionSchema0.nestedAction'],
+                            ],
+                        ];
+                        $component->getEditOptionAction();
+
+                        expect($component->getSelectedRecord())->toBeNull();
+
+                        return true;
+                    });
+            } finally {
+                Team::setAllGlobalScopes($globalScopes);
+            }
+        });
+
+        it('reapplies global scopes when a custom action resolves the selected record', function (): void {
+            $globalScopes = Team::getAllGlobalScopes();
+
+            try {
+                Team::addGlobalScope('name', static fn (Builder $query): Builder => $query->where('name', 'like', 'Alpha%'));
+
+                $team = Team::factory()->create(['name' => 'Alpha Team']);
+                $user = User::factory()->create(['team_id' => $team->getKey()])->load('team');
+
+                livewire(SelectWithEditableBelongsToRelationship::class, ['record' => $user])
+                    ->assertFormComponentExists('team_id', function (Select $component) use ($team): bool {
+                        expect($component->getSelectedRecord()?->is($team))->toBeTrue();
+
+                        $customAction = Action::make('inspectOption')->schemaComponent($component);
+
+                        $team->update(['name' => 'Beta Team']);
+                        $component->getLivewire()->mountedActions = [[
+                            'name' => $customAction->getName(),
+                            'context' => $customAction->getContext(),
+                        ]];
+
+                        expect($component->getSelectedRecord())->toBeNull();
+
+                        return true;
+                    });
+            } finally {
+                Team::setAllGlobalScopes($globalScopes);
+            }
+        });
+
+        it('returns fluent `$this` from `manageOptionForm()`', function (): void {
+            $select = Select::make('category');
+
+            $result = $select->manageOptionForm([
+                TextInput::make('name'),
+            ]);
+
+            expect($result)->toBe($select);
+            expect($select->hasCreateOptionActionFormSchema())->toBeTrue();
+            expect($select->hasEditOptionActionFormSchema())->toBeTrue();
+        });
+
+        it('uses `manageOptionForm()` for both option actions with form and schema callback injections', function (): void {
+            $select = Select::make('category')->manageOptionForm(schema: static function (Schema $schema, Schema $form): Schema {
+                expect($form)->toBe($schema);
+
+                return $schema->components([TextInput::make('name')->default('New option')]);
+            });
+
+            Schema::make(Livewire::make())->components([$select])->fill();
+
+            foreach ([$select->getCreateOptionAction(), $select->getEditOptionAction()] as $action) {
+                $schema = $action->schemaComponent($select)->getSchema(Schema::make($select->getLivewire())->statePath('optionData'));
+                $schema->fill();
+
+                expect($schema->getRawState())->toBe(['name' => 'New option']);
+            }
+
+            $select->manageOptionForm(schema: null);
+
+            expect($select->getCreateOptionAction())->toBeNull()
+                ->and($select->getEditOptionAction())->toBeNull();
+        });
+    });
+
+    describe('dropdown `Closure` configuration', function (): void {
+        it('can set `reorderable()` with a `Closure`', function (): void {
+            $select = Select::make('tags')
+                ->multiple()
+                ->reorderable(static fn (): bool => true);
+
+            expect($select->isReorderable())->toBeTrue();
+        });
+
+        it('can set `optionsLimit()` with a `Closure`', function (): void {
+            $select = Select::make('category')
+                ->optionsLimit(static fn (): int => 200);
+
+            expect($select->getOptionsLimit())->toBe(200);
+        });
+    });
+
+    describe('relationship label callbacks', function (): void {
+        it('returns `false` for `hasOptionLabelFromRecordUsingCallback()` by default', function (): void {
+            $select = Select::make('category');
+
+            expect($select->hasOptionLabelFromRecordUsingCallback())->toBeFalse();
+        });
+
+        it('returns `true` for `hasOptionLabelFromRecordUsingCallback()` when set', function (): void {
+            $select = Select::make('category')
+                ->getOptionLabelFromRecordUsing(static fn ($record): string => $record->name);
+
+            expect($select->hasOptionLabelFromRecordUsingCallback())->toBeTrue();
+        });
+
+    });
+
+    describe('`Closure` support', function (): void {
+        it('can set `multiple()` with a `Closure`', function (): void {
+            $select = Select::make('tags')
+                ->multiple(static fn (): bool => true);
+
+            expect($select->isMultiple())->toBeTrue();
+        });
+
+        it('can set `position()` with a `Closure`', function (): void {
+            $select = Select::make('status')
+                ->position(static fn (): string => 'above');
+
+            expect($select->getPosition())->toBe('above');
+        });
+
+        it('can set `dynamicOptions()` with a `Closure`', function (): void {
+            $select = Select::make('status')
+                ->dynamicOptions(static fn (): bool => true);
+
+            expect($select->hasDynamicOptions())->toBeTrue();
+        });
+
+        it('can set `maxItemsMessage()` with a `Closure`', function (): void {
+            $select = Select::make('tags')
+                ->maxItemsMessage(static fn (): string => 'Too many!');
+
+            expect($select->getMaxItemsMessage())->toBe('Too many!');
+        });
+    });
+
+    describe('relationship metadata', function (): void {
+        it('returns `false` for `hasRelationship()` by default', function (): void {
+            $select = Select::make('team_id');
+
+            expect($select->hasRelationship())->toBeFalse();
+        });
+
+        it('returns `true` for `hasRelationship()` after `relationship()` is called', function (): void {
+            $select = Select::make('team_id')
+                ->relationship('team', 'name');
+
+            expect($select->hasRelationship())->toBeTrue();
+        });
+
+        it('returns `null` for `getRelationshipName()` by default', function (): void {
+            $select = Select::make('team_id');
+
+            expect($select->getRelationshipName())->toBeNull();
+        });
+
+        it('uses field name when `relationship()` name is `null`', function (): void {
+            $select = Select::make('team')
+                ->relationship(titleAttribute: 'name');
+
+            expect($select->getRelationshipName())->toBe('team');
+        });
+
+        it('returns `null` for `getRelationshipTitleAttribute()` by default', function (): void {
+            $select = Select::make('team_id');
+
+            expect($select->getRelationshipTitleAttribute())->toBeNull();
+        });
+    });
+
+    describe('search columns', function (): void {
+        it('returns `null` for `getSearchColumns()` by default', function (): void {
+            $select = Select::make('team_id');
+
+            expect($select->getSearchColumns())->toBeNull();
+        });
+
+        it('can set search columns via `searchable()` with array', function (): void {
+            $select = Select::make('team_id')
+                ->searchable(['name', 'email']);
+
+            expect($select->getSearchColumns())->toBe(['name', 'email']);
+            expect($select->isSearchable())->toBeTrue();
+        });
+    });
+
+    describe('`hasDynamicOptions()` logic', function (): void {
+        it('returns `false` by default', function (): void {
+            $select = Select::make('status');
+
+            expect($select->hasDynamicOptions())->toBeFalse();
+        });
+
+        it('can be cleared with `null` to revert to default', function (): void {
+            $select = Select::make('status')
+                ->dynamicOptions()
+                ->dynamicOptions(null);
+
+            expect($select->hasDynamicOptions())->toBeFalse();
+        });
+    });
+});
+
+describe('options', function (): void {
+    it('can get `getOptions()` from static array', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'electronics' => 'Electronics',
+                'clothing' => 'Clothing',
+            ]);
+
+        expect($select->getOptions())->toBe([
+            'electronics' => 'Electronics',
+            'clothing' => 'Clothing',
+        ]);
+    });
+
+    it('can get `getOptions()` from closure', function (): void {
+        $select = Select::make('category')
+            ->options(fn (): array => [
+                'electronics' => 'Electronics',
+                'clothing' => 'Clothing',
+            ]);
+
+        expect($select->getOptions())->toBe([
+            'electronics' => 'Electronics',
+            'clothing' => 'Clothing',
+        ]);
+    });
+
+    it('can get `getOptions()` from enum class string', function (): void {
+        $select = Select::make('category')
+            ->options(StringBackedEnum::class);
+
+        $options = $select->getOptions();
+
+        expect($options)->toBe([
+            'one' => 'One',
+            'two' => 'Two',
+            'three' => 'Three',
+        ]);
+    });
+
+    it('can check if option is disabled using `isOptionDisabled()`', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'active' => 'Active',
+                'inactive' => 'Inactive',
+                'archived' => 'Archived',
+            ])
+            ->disableOptionWhen(fn (string $value): bool => $value === 'archived');
+
+        expect($select->isOptionDisabled('active', 'Active'))->toBeFalse();
+        expect($select->isOptionDisabled('archived', 'Archived'))->toBeTrue();
+    });
+
+    it('can get enabled options using `getEnabledOptions()`', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'active' => 'Active',
+                'inactive' => 'Inactive',
+                'archived' => 'Archived',
+            ])
+            ->disableOptionWhen(fn (string $value): bool => $value === 'archived');
+
+        expect($select->getEnabledOptions())->toBe([
+            'active' => 'Active',
+            'inactive' => 'Inactive',
+        ]);
+    });
+
+    it('can get enabled options from grouped options using `getEnabledOptions()`', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'Status' => [
+                    'active' => 'Active',
+                    'archived' => 'Archived',
+                ],
+                'Type' => [
+                    'normal' => 'Normal',
+                    'premium' => 'Premium',
+                ],
+            ])
+            ->disableOptionWhen(fn (string $value): bool => in_array($value, ['archived', 'premium']));
+
+        expect($select->getEnabledOptions())->toBe([
+            'active' => 'Active',
+            'normal' => 'Normal',
+        ]);
+    });
+
+    it('returns `true` for `hasDisabledOptions()` when closure is set', function (): void {
+        $select = Select::make('category')
+            ->options(['a' => 'A', 'b' => 'B'])
+            ->disableOptionWhen(fn (string $value): bool => $value === 'b');
+
+        expect($select->hasDisabledOptions())->toBeTrue();
+    });
+
+    it('returns `false` for `hasDisabledOptions()` when no closure is set', function (): void {
+        $select = Select::make('category')
+            ->options(['a' => 'A', 'b' => 'B']);
+
+        expect($select->hasDisabledOptions())->toBeFalse();
+    });
+});
+
+describe('JS transform and properties', function (): void {
+    it('can transform options for JS using default transformer', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'electronics' => 'Electronics',
+                'clothing' => 'Clothing',
+            ]);
+
+        $transformed = $select->getOptionsForJs();
+
+        expect($transformed)->toBe([
+            ['label' => 'Electronics', 'value' => 'electronics', 'isDisabled' => false],
+            ['label' => 'Clothing', 'value' => 'clothing', 'isDisabled' => false],
+        ]);
+    });
+
+    it('can transform grouped options for JS', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'Electronics' => [
+                    'phone' => 'Phone',
+                    'laptop' => 'Laptop',
+                ],
+            ]);
+
+        $transformed = $select->getOptionsForJs();
+
+        expect($transformed)->toBe([
+            [
+                'label' => 'Electronics',
+                'options' => [
+                    ['label' => 'Phone', 'value' => 'phone', 'isDisabled' => false],
+                    ['label' => 'Laptop', 'value' => 'laptop', 'isDisabled' => false],
+                ],
+            ],
+        ]);
+    });
+
+    it('marks disabled options in JS transform', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'active' => 'Active',
+                'archived' => 'Archived',
+            ])
+            ->disableOptionWhen(fn (string $value): bool => $value === 'archived');
+
+        $transformed = $select->getOptionsForJs();
+
+        expect($transformed)->toBe([
+            ['label' => 'Active', 'value' => 'active', 'isDisabled' => false],
+            ['label' => 'Archived', 'value' => 'archived', 'isDisabled' => true],
+        ]);
+    });
+
+    it('can use custom `transformOptionsForJsUsing()` callback', function (): void {
+        $select = Select::make('category')
+            ->options([
+                'electronics' => 'Electronics',
+            ])
+            ->transformOptionsForJsUsing(fn (Select $component, array $options): array => collect($options)
+                ->map(fn ($label, $value): array => ['id' => $value, 'name' => $label])
+                ->values()
+                ->all());
+
+        $transformed = $select->getOptionsForJs();
+
+        expect($transformed)->toBe([
+            ['id' => 'electronics', 'name' => 'Electronics'],
+        ]);
+    });
+
+    it('returns empty array when transforming empty options', function (): void {
+        $select = Select::make('category')
+            ->options([]);
+
+        expect($select->getOptionsForJs())->toBe([]);
+    });
+
+    it('can check `isMultiple()` returns correct value', function (): void {
+        $singleSelect = Select::make('category');
+        $multipleSelect = Select::make('categories')->multiple();
+
+        expect($singleSelect->isMultiple())->toBeFalse();
+        expect($multipleSelect->isMultiple())->toBeTrue();
+    });
+
+    it('can check `isSearchable()` defaults to `true` for multiple select', function (): void {
+        $singleSelect = Select::make('category');
+        $multipleSelect = Select::make('categories')->multiple();
+
+        expect($singleSelect->isSearchable())->toBeFalse();
+        expect($multipleSelect->isSearchable())->toBeTrue();
+    });
+
+    it('can get search results using `getSearchResultsUsing()`', function (): void {
+        $select = Select::make('category')
+            ->getSearchResultsUsing(fn (string $search): array => [
+                'result1' => "Found: {$search}",
+            ]);
+
+        $results = $select->getSearchResults('test');
+
+        expect($results)->toBe([
+            'result1' => 'Found: test',
+        ]);
+    });
+
+    it('returns empty array for `getSearchResults()` when no callback is set', function (): void {
+        $select = Select::make('category');
+
+        expect($select->getSearchResults('test'))->toBe([]);
+    });
+
+    it('can get options limit using `getOptionsLimit()`', function (): void {
+        $defaultSelect = Select::make('category');
+        $limitedSelect = Select::make('category')->optionsLimit(100);
+
+        expect($defaultSelect->getOptionsLimit())->toBe(50);
+        expect($limitedSelect->getOptionsLimit())->toBe(100);
+    });
+});
+
+describe('option labels', function (): void {
+    it('can get `getOptionLabel()` from flat options', function (): void {
+        livewire(TestSelectWithFlatOptions::class)
+            ->fillForm(['category' => 'electronics'])
+            ->assertFormComponentExists('category', function (Select $select): bool {
+                expect($select->getOptionLabel())->toBe('Electronics');
+
+                return true;
+            });
+    });
+
+    it('can get `getOptionLabel()` from grouped options', function (): void {
+        livewire(TestSelectWithGroupedOptions::class)
+            ->fillForm(['product' => 'laptop'])
+            ->assertFormComponentExists('product', function (Select $select): bool {
+                expect($select->getOptionLabel())->toBe('Laptop');
+
+                return true;
+            });
+    });
+
+    it('returns state as default when option not found in `getOptionLabel()`', function (): void {
+        livewire(TestSelectWithFlatOptions::class)
+            ->fillForm(['category' => 'unknown'])
+            ->assertFormComponentExists('category', function (Select $select): bool {
+                expect($select->getOptionLabel())->toBe('unknown');
+
+                return true;
+            });
+    });
+
+    it('returns `null` when option not found and `withDefault` is `false` in `getOptionLabel()`', function (): void {
+        livewire(TestSelectWithFlatOptions::class)
+            ->fillForm(['category' => 'unknown'])
+            ->assertFormComponentExists('category', function (Select $select): bool {
+                expect($select->getOptionLabel(withDefault: false))->toBeNull();
+
+                return true;
+            });
+    });
+
+    it('can get `getOptionLabel()` using custom `getOptionLabelUsing()` closure', function (): void {
+        livewire(TestSelectWithCustomOptionLabel::class)
+            ->fillForm(['category' => 'electronics'])
+            ->assertFormComponentExists('category', function (Select $select): bool {
+                expect($select->getOptionLabel())->toBe('ELECTRONICS');
+
+                return true;
+            });
+    });
+
+    it('can get `getOptionLabels()` from flat options for multiple select', function (): void {
+        livewire(TestMultipleSelectWithFlatOptions::class)
+            ->fillForm(['categories' => ['electronics', 'books']])
+            ->assertFormComponentExists('categories', function (Select $select): bool {
+                expect($select->getOptionLabels())->toBe([
+                    'electronics' => 'Electronics',
+                    'books' => 'Books',
+                ]);
+
+                return true;
+            });
+    });
+
+    it('can get `getOptionLabels()` from grouped options for multiple select', function (): void {
+        livewire(TestMultipleSelectWithGroupedOptions::class)
+            ->fillForm(['products' => ['laptop', 'shirt']])
+            ->assertFormComponentExists('products', function (Select $select): bool {
+                expect($select->getOptionLabels())->toBe([
+                    'laptop' => 'Laptop',
+                    'shirt' => 'Shirt',
+                ]);
+
+                return true;
+            });
+    });
+
+    it('returns value as default when option not found in `getOptionLabels()`', function (): void {
+        livewire(TestMultipleSelectWithFlatOptions::class)
+            ->fillForm(['categories' => ['electronics', 'unknown']])
+            ->assertFormComponentExists('categories', function (Select $select): bool {
+                expect($select->getOptionLabels())->toBe([
+                    'electronics' => 'Electronics',
+                    'unknown' => 'unknown',
+                ]);
+
+                return true;
+            });
+    });
+
+    it('excludes missing options when `withDefaults` is `false` in `getOptionLabels()`', function (): void {
+        livewire(TestMultipleSelectWithFlatOptions::class)
+            ->fillForm(['categories' => ['electronics', 'unknown']])
+            ->assertFormComponentExists('categories', function (Select $select): bool {
+                expect($select->getOptionLabels(withDefaults: false))->toBe([
+                    'electronics' => 'Electronics',
+                ]);
+
+                return true;
+            });
+    });
+
+    it('can fetch a single option label without trusting its fallback through the exposed method', function (string $component, string $field): void {
+        $fallback = '<em>Unmatched & literal</em>';
+
+        livewire($component)->fillForm([$field => $fallback])
+            ->assertFormComponentExists($field, function (Select $select) use ($fallback): bool {
+                expect($select->getOptionLabel())->toBe($fallback)
+                    ->and($select->getLivewire()->callSchemaComponentMethod(
+                        $select->getKey(),
+                        'getOptionLabel',
+                        ['withDefault' => false],
+                    ))->toBeNull();
+
+                return true;
+            });
+    })->with([
+        'static' => [TestSelectWithFlatOptions::class, 'category'],
+        'grouped' => [TestSelectWithGroupedOptions::class, 'product'],
+        'callback' => [TestComponentWithSelectCustomSearchResults::class, 'number'],
+    ]);
+
+    it('excludes fallback labels from multiple select transport without changing `getOptionLabels()`', function (string $source, bool $allowsHtml): void {
+        $fallback = '<em>Unmatched & literal</em>';
+        $select = Select::make('categories')->multiple()->allowHtml($allowsHtml)
+            ->options($source === 'grouped' ? ['Group' => ['known' => '<b>Known</b>']] : ['known' => '<b>Known</b>']);
+
+        if ($source === 'callback') {
+            $select->getOptionLabelsUsing(static fn (): array => ['known' => '<b>Known</b>', $fallback => null]);
+        }
+
+        Schema::make(Livewire::make())->statePath('data')->components([$select])
+            ->fill(['categories' => ['known', $fallback]]);
+
+        expect($select->getOptionLabels())->toBe(['known' => '<b>Known</b>', $fallback => $fallback])
+            ->and($select->getOptionLabelsForJs())->toBe([
+                ['label' => '<b>Known</b>', 'value' => 'known', 'isDisabled' => false],
+            ]);
+    })->with(['static', 'grouped', 'callback'])->with([false, true]);
 });
 
 describe('validation', function (): void {
@@ -159,6 +986,15 @@ describe('validation', function (): void {
             ->assertHasFormErrors(['statuses.1' => ['in']]);
     });
 
+    it('checks `disableOptionWhen()` with the option key that it is rendered with', function (string $field, mixed $state): void {
+        livewire(TestComponentWithStrictlyComparedDisabledOptions::class)
+            ->set("data.{$field}", $state)
+            ->call('save')
+            ->assertHasFormErrors([$field => ['in']]);
+    })->with([
+        'boolean' => ['isActive', '0'],
+    ]);
+
     it('passes validation when state is blank for single select', function (): void {
         livewire(TestComponentWithSelect::class)
             ->fillForm(['number' => null])
@@ -192,6 +1028,98 @@ describe('validation', function (): void {
             ->assertHasNoFormErrors();
     });
 
+    it('rejects nonempty client state discarded by the selection cast', function (mixed $state, bool $isMultiple): void {
+        $form = Schema::make(Livewire::make()->data(['selection' => $state]))
+            ->statePath('data')
+            ->components([
+                $select = Select::make('selection')
+                    ->options(['one' => 'One', 0 => 'Zero'])
+                    ->multiple($isMultiple)
+                    ->required(),
+            ]);
+
+        $form->getComponents();
+
+        expect(blank($select->getState()))->toBeTrue();
+
+        expect(fn () => $form->getState())->toThrow(ValidationException::class);
+    })->with([
+        'single array' => [['one'], false],
+        'single false' => [false, false],
+        'nested multiple array' => [[['one']], true],
+        'blank multiple array' => [[''], true],
+        'whitespace multiple array' => [['   '], true],
+    ]);
+
+    it('preserves zero selections and optional blank state through validation and dehydration', function (mixed $state, mixed $expected, bool $isMultiple): void {
+        $form = Schema::make(Livewire::make()->data(['selection' => $state]))
+            ->statePath('data')
+            ->components([
+                Select::make('selection')
+                    ->options([0 => 'Zero'])
+                    ->multiple($isMultiple)
+                    ->required(filled($state)),
+            ]);
+
+        expect($form->getState())->toBe(['selection' => $expected]);
+    })->with([
+        'integer zero' => [0, 0, false],
+        'string zero' => ['0', 0, false],
+        'multiple zero' => [['0'], [0], true],
+        'null' => [null, null, false],
+        'placeholder' => ['', null, false],
+        'empty multiple array' => [[], [], true],
+        'null multiple' => [null, [], true],
+    ]);
+
+    it('preserves enum selections through request validation and server-side `state()`', function (bool $isMultiple, bool $isServerState): void {
+        $state = $isMultiple ? [StringBackedEnum::One] : StringBackedEnum::One;
+        $form = Schema::make(Livewire::make()->data(['selection' => $isMultiple ? ['one'] : 'one']))
+            ->statePath('data')
+            ->components([
+                $select = Select::make('selection')
+                    ->options(['one' => 'One'])
+                    ->enum(StringBackedEnum::class)
+                    ->multiple($isMultiple)
+                    ->required(),
+            ]);
+
+        $form->getComponents();
+
+        if ($isServerState) {
+            $select->state($state);
+        }
+
+        expect($form->getState())->toBe(['selection' => $state]);
+    })->with([false, true])->with([false, true]);
+
+    it('preserves custom state casts through request validation and server-side `state()`', function (bool $isServerState): void {
+        $form = Schema::make(Livewire::make()->data(['selection' => '0']))
+            ->statePath('data')
+            ->components([
+                $select = Select::make('selection')
+                    ->options([0 => 'Zero'])
+                    ->stateCast(app(OptionStateCast::class, ['shouldCastToInteger' => false]))
+                    ->required(),
+            ]);
+
+        $form->getComponents();
+
+        if ($isServerState) {
+            $select->state(0);
+        }
+
+        expect($form->getState())->toBe(['selection' => '0']);
+    })->with([false, true]);
+
+    it('preserves `false` as a selected boolean option', function (): void {
+        $form = Schema::make(Livewire::make()->data(['selection' => false]))
+            ->statePath('data')
+            ->components([Select::make('selection')->boolean()->required()]);
+
+        expect($form->getState())->toBe(['selection' => false]);
+    });
+
     it('rejects an in-scope value but excluded by `modifyQueryUsing` on a `BelongsTo` relationship', function (): void {
         $inScope = User::factory()->create(['name' => 'Alpha User']);
         $outOfScope = User::factory()->create(['name' => 'Beta User']);
@@ -205,6 +1133,128 @@ describe('validation', function (): void {
             ->fillForm(['author_id' => (string) $outOfScope->id])
             ->call('save')
             ->assertHasFormErrors(['author_id' => ['in']]);
+    });
+
+    it('rejects a relationship record whose canonical key differs from the submitted state', function (string $modifier, bool $usesCustomLabel): void {
+        $allowed = Team::factory()->create(['name' => 'Allowed']);
+        $excluded = Team::factory()->create(['name' => 'Excluded']);
+
+        Schema::make(Livewire::make())
+            ->model(User::class)
+            ->statePath('data')
+            ->components([
+                $select = Select::make('team_id')
+                    ->relationship('team', 'name', modifyQueryUsing: match ($modifier) {
+                        'orWhere' => static fn (Builder $query, ?string $search): Builder => $query->where('name', 'Missing')->orWhere('name', 'Allowed'),
+                        'replacement' => static fn (): Builder => Team::query()->where('name', 'Allowed'),
+                        'coercion' => null,
+                    })
+                    ->getOptionLabelFromRecordUsing($usesCustomLabel ? static fn (Team $record): string => "Team: {$record->name}" : null),
+            ])
+            ->fill(['team_id' => (string) $allowed->getKey()]);
+
+        expect($select->getOptionLabel(withDefault: false))->toBe($usesCustomLabel ? 'Team: Allowed' : 'Allowed');
+        expect(validator(['team_id' => $select->getState()], ['team_id' => $select->getValidationRules()])->passes())->toBeTrue();
+
+        $select->state($modifier === 'coercion' ? "0{$allowed->getKey()}" : (string) $excluded->getKey());
+
+        $validator = validator(['team_id' => $select->getState()], ['team_id' => $select->getValidationRules()]);
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->failed())->toHaveKey('team_id.In');
+        expect($select->getSelectedRecord())->toBeNull()
+            ->and($select->getOptionLabel(withDefault: false))->toBeNull();
+    })->with(['orWhere', 'replacement', 'coercion'])->with([false, true]);
+
+    it('can resolve and validate a relationship option with an enum-cast related key', function (bool $isRelationshipLoaded): void {
+        Team::factory()->create(['company_id' => 1, 'name' => 'News']);
+        $model = $isRelationshipLoaded
+            ? UserWithEnumTeam::findOrFail(User::factory()->create()->getKey())->fill(['team_id' => 1])->load('team')
+            : UserWithEnumTeam::class;
+
+        Schema::make(Livewire::make())
+            ->model($model)
+            ->statePath('data')
+            ->components([
+                $select = Select::make('team_id')->relationship('team', 'name'),
+            ])
+            ->fill(['team_id' => '1']);
+
+        expect($select->getOptionLabel(withDefault: false))->toBe('News');
+        expect(validator(['team_id' => $select->getState()], ['team_id' => $select->getValidationRules()])->passes())->toBeTrue();
+
+        $select->state('01');
+
+        $validator = validator(['team_id' => $select->getState()], ['team_id' => $select->getValidationRules()]);
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->failed())->toHaveKey('team_id.In');
+        expect($select->getOptionLabel(withDefault: false))->toBeNull();
+    })->with([false, true]);
+
+    it('revalidates a cached relationship record after its query scope changes', function (): void {
+        $user = User::factory()->create(['name' => 'Alpha User']);
+
+        livewire(TestComponentWithBelongsToRelationshipAndModifyQueryValidation::class)
+            ->assertFormComponentExists('author_id', function (Select $component) use ($user): bool {
+                $component->state((string) $user->id);
+
+                expect($component->getSelectedRecord()?->is($user))->toBeTrue();
+
+                $user->update(['name' => 'Beta User']);
+
+                expect($component->getInValidationRuleValues())->toBe([]);
+
+                return true;
+            });
+    });
+
+    it('reapplies global scopes to an eager-loaded `BelongsTo` relationship during validation', function (): void {
+        $globalScopes = Team::getAllGlobalScopes();
+
+        try {
+            Team::addGlobalScope('name', static fn (Builder $query): Builder => $query->where('name', 'like', 'Alpha%'));
+
+            $team = Team::factory()->create(['name' => 'Alpha Team']);
+            $user = User::factory()->create(['team_id' => $team->getKey()])->load('team');
+
+            livewire(SelectWithBelongsToRelationship::class, ['record' => $user])
+                ->assertFormComponentExists('team_id', function (Select $component) use ($team): bool {
+                    expect($component->getSelectedRecord()?->is($team))->toBeTrue();
+
+                    $team->update(['name' => 'Beta Team']);
+
+                    expect($component->getInValidationRuleValues())->toBe([]);
+
+                    return true;
+                });
+        } finally {
+            Team::setAllGlobalScopes($globalScopes);
+        }
+    });
+
+    it('reapplies global scopes to an eager-loaded `BelongsToMany` relationship during validation', function (): void {
+        $globalScopes = Team::getAllGlobalScopes();
+
+        try {
+            Team::addGlobalScope('name', static fn (Builder $query): Builder => $query->where('name', 'like', 'Alpha%'));
+
+            $team = Team::factory()->create(['name' => 'Alpha Team']);
+            $user = User::factory()->create();
+            $user->teams()->attach($team);
+            $user->load('teams');
+
+            livewire(SelectWithBelongsToManyRelationship::class, ['record' => $user])
+                ->assertFormComponentExists('teams', function (Select $component) use ($team): bool {
+                    expect($component->getOptionLabels(withDefaults: false))->toHaveKey($team->getKey());
+
+                    $team->update(['name' => 'Beta Team']);
+
+                    expect($component->getInValidationRuleValues())->toBe([]);
+
+                    return true;
+                });
+        } finally {
+            Team::setAllGlobalScopes($globalScopes);
+        }
     });
 
     it('rejects an existing value excluded by `modifyQueryUsing` on a searchable `BelongsTo` relationship', function (): void {
@@ -238,6 +1288,20 @@ describe('validation', function (): void {
             ->assertHasFormErrors(['teams.1' => ['in']]);
     });
 
+    it('rejects non-array state before saving a multiple `BelongsToMany` relationship', function (): void {
+        $user = User::factory()->create();
+        $outOfScope = Team::factory()->create(['name' => 'Beta Team']);
+
+        foreach ([(string) $outOfScope->id, json_encode([(string) $outOfScope->id]), false, 0] as $state) {
+            livewire(TestComponentWithBelongsToManyRelationshipAndModifyQueryValidation::class, ['record' => $user])
+                ->set('data.teams', $state)
+                ->call('save')
+                ->assertHasFormErrors(['teams' => ['array']]);
+
+            expect($user->fresh()->teams)->toBeEmpty();
+        }
+    });
+
     it('rejects existing values excluded by `modifyQueryUsing` on a searchable multiple `BelongsToMany` relationship', function (): void {
         $user = User::factory()->create();
         $inScope = Team::factory()->create(['name' => 'Alpha Team']);
@@ -255,92 +1319,8 @@ describe('validation', function (): void {
     });
 });
 
-describe('`BelongsToMany` relationship', function (): void {
-    it('can use `BelongsToMany` relationship as multiple select', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(3)->create();
-        $user->teams()->attach($teams);
-
-        expect($user->teams)->toHaveCount(3);
-
-        livewire(TestComponentWithBelongsToManyMultipleSelect::class, ['record' => $user])
-            ->assertSchemaStateSet([
-                'teams' => $teams->pluck('id')->map(fn ($id) => (string) $id)->all(),
-            ]);
-    });
-
-    it('can save `BelongsToMany` relationship as multiple select', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(3)->create();
-        $user->teams()->attach($teams->first());
-
-        expect($user->teams)->toHaveCount(1);
-
-        $newTeamIds = $teams->take(2)->pluck('id')->map(fn ($id) => (string) $id)->all();
-
-        livewire(TestComponentWithBelongsToManyMultipleSelect::class, ['record' => $user])
-            ->fillForm(['teams' => $newTeamIds])
-            ->call('save');
-
-        $user->refresh();
-        expect($user->teams)->toHaveCount(2);
-        expect($user->teams->pluck('id')->sort()->values()->all())->toBe($teams->take(2)->pluck('id')->sort()->values()->all());
-    });
-
-    it('invalidates the cached `BelongsToMany` relationship after save so a subsequent reload does not re-attach detached rows', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(2)->create();
-        $user->teams()->attach($teams);
-
-        $component = livewire(TestComponentWithEagerLoadedBelongsToManyMultipleSelect::class, ['record' => $user])
-            ->fillForm(['teams' => []])
-            ->call('save');
-
-        expect($user->fresh()->teams)->toHaveCount(0)
-            ->and($component->instance()->data['teams'])->toBe([]);
-
-        $component->call('save');
-
-        expect($user->fresh()->teams)->toHaveCount(0);
-    });
-
-    it('can use `BelongsToMany` relationship as single select', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(3)->create();
-        $user->teams()->attach($teams);
-
-        expect($user->teams)->toHaveCount(3);
-
-        livewire(TestComponentWithBelongsToManySelect::class, ['record' => $user])
-            ->assertSchemaStateSet([
-                'teams' => (string) $teams->first()->id,
-            ]);
-    });
-
-    it('can save `BelongsToMany` relationship as single select', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(3)->create();
-        $user->teams()->attach($teams->take(2));
-
-        expect($user->teams)->toHaveCount(2);
-
-        $newTeamId = (string) $teams->last()->id;
-
-        livewire(TestComponentWithBelongsToManySelect::class, ['record' => $user])
-            ->fillForm(['teams' => $newTeamId])
-            ->call('save');
-
-        $user->refresh();
-        expect($user->teams)->toHaveCount(1);
-        expect($user->teams->first()->id)->toBe($teams->last()->id);
-    });
-});
-
-describe('options and search branches', function (): void {
+describe('relationship options and search', function (): void {
     it('caches relationship options on the component to avoid duplicate queries for repeated `getOptions()` calls', function (): void {
-        // Why this matters: a Select inside a Repeater can have `getOptions()` invoked many times during a
-        // render cycle (once per item lifecycle hook, validation, view rendering). Without caching, that
-        // becomes a query per repeater item. The cache keeps the load to a single query for the whole cycle.
         Team::factory()->count(3)->create();
 
         $select = Select::make('teams')
@@ -372,9 +1352,6 @@ describe('options and search branches', function (): void {
     });
 
     it('does not cache `getOptions()` when `modifyQueryUsing()` is set, since the closure can vary per repeater item', function (): void {
-        // Why this matters: `modifyQueryUsing` callbacks frequently inject `Get` / `$record` etc., which may
-        // produce different option lists for different sibling rows in a Repeater. Caching here would leak
-        // the first row's options to every other row, so the cache must be skipped.
         Team::factory()->count(3)->create();
 
         $select = Select::make('teams')
@@ -420,7 +1397,6 @@ describe('options and search branches', function (): void {
             ->assertFormComponentExists('teams', function (Select $component): bool {
                 $results = $component->getSearchResults('');
 
-                // The custom DESC order must win because the method skips orderBy when orders exist
                 $names = array_values($results);
                 expect($names)->toBe(['Bravo', 'Alpha']);
 
@@ -458,9 +1434,319 @@ describe('options and search branches', function (): void {
                 return true;
             });
     });
+
+    it('can get `getOptions()` from `BelongsTo` relationship', function (): void {
+        $users = User::factory()->count(3)->create();
+
+        livewire(TestSelectWithBelongsToRelationship::class)
+            ->assertFormComponentExists('author_id', function (Select $select) use ($users): bool {
+                $options = $select->getOptions();
+
+                expect($options)->toHaveCount(3);
+                expect(array_values($options))->toContain($users[0]->name);
+                expect(array_values($options))->toContain($users[1]->name);
+                expect(array_values($options))->toContain($users[2]->name);
+
+                return true;
+            });
+    });
+
+    it('loads relationship options without SQL inspection for custom drivers', function (bool $usesCustomLabels): void {
+        $author = User::factory()->create(['name' => 'Native Author']);
+        Post::resolveRelationUsing('nativeAuthor', static fn (Post $post): BelongsTo => $post->belongsTo(UserWithNativeQueryBuilder::class, 'author_id'));
+
+        $select = Select::make('author_id')->relationship('nativeAuthor', 'name');
+
+        if ($usesCustomLabels) {
+            $select->getOptionLabelFromRecordUsing(static fn (User $record): string => "Author: {$record->name}");
+        }
+
+        Schema::make(Livewire::make())->model(Post::class)->components([$select])->getComponents();
+
+        expect($select->getOptions())->toBe([$author->getKey() => $usesCustomLabels ? 'Author: Native Author' : 'Native Author']);
+    })->with([false, true]);
+
+    it('respects custom-driver `getOrders()` for relationship options and search', function (string $orderType, bool $isSearch): void {
+        foreach (['Alpha', 'Charlie', 'Bravo'] as $name) {
+            User::factory()->create(['name' => $name]);
+        }
+
+        $select = Select::make('author_id')->relationship('author', 'name', modifyQueryUsing: static function (Builder $query) use ($orderType): Builder {
+            $customQuery = new class($query->getQuery()) extends Builder
+            {
+                /** @var list<array<string, mixed>> */
+                public array $nativeOrders = [];
+
+                public function getConnection(): Connection
+                {
+                    return new Connection(null, config: ['driver' => 'custom']);
+                }
+
+                public function getOrders(): array
+                {
+                    return [...($this->getQuery()->orders ?? []), ...$this->nativeOrders];
+                }
+
+                public function toBase()
+                {
+                    $query = clone parent::toBase();
+                    $query->orders = $this->getOrders();
+
+                    return $query;
+                }
+            };
+            $customQuery->setModel($query->getModel());
+            $customQuery->nativeOrders = match ($orderType) {
+                'column' => [['column' => 'users.id', 'direction' => 'desc']],
+                'expression' => [['column' => new Expression('users.id'), 'direction' => 'desc']],
+                'raw' => [['type' => 'Raw', 'sql' => 'users.id desc']],
+                default => [],
+            };
+
+            return $customQuery;
+        });
+        Schema::make(Livewire::make())->model(Post::class)->components([$select])->getComponents();
+
+        $options = $isSearch ? $select->getSearchResults('') : $select->getOptions();
+
+        expect(array_values($options))->toBe($orderType === 'none'
+            ? ['Alpha', 'Bravo', 'Charlie']
+            : ['Bravo', 'Charlie', 'Alpha']);
+    })->with(['column', 'expression', 'raw', 'none'])->with([false, true]);
+
+    it('can get `getSearchResults()` from `BelongsTo` relationship', function (): void {
+        User::factory()->create(['name' => 'John Doe']);
+        User::factory()->create(['name' => 'Jane Smith']);
+        User::factory()->create(['name' => 'Bob Johnson']);
+
+        livewire(TestSelectWithSearchableBelongsToRelationship::class)
+            ->assertFormComponentExists('author_id', function (Select $select): bool {
+                $results = $select->getSearchResults('John');
+
+                expect($results)->toHaveCount(2);
+                expect(array_values($results))->toContain('John Doe');
+                expect(array_values($results))->toContain('Bob Johnson');
+
+                return true;
+            });
+    });
+
+    it('can get `getOptionLabel()` from `BelongsTo` relationship with preload', function (): void {
+        $author = User::factory()->create(['name' => 'Test Author']);
+        $otherAuthor = User::factory()->create(['name' => 'Other Author']);
+        $post = Post::factory()->create(['author_id' => $author->id]);
+
+        livewire(TestSelectWithPreloadedBelongsToRelationship::class, ['record' => $post])
+            ->assertFormComponentExists('author_id', function (Select $select) use ($author, $otherAuthor): bool {
+                expect($select->getOptionLabel())->toBe($author->name);
+
+                $select->state($otherAuthor->getKey());
+
+                expect($select->getOptionLabel())->toBe($otherAuthor->name);
+
+                $select->state(null);
+
+                expect($select->getOptionLabel())->toBeNull();
+
+                $select->state($author->getKey());
+
+                expect($select->getOptionLabel())->toBe($author->name);
+
+                return true;
+            });
+    });
+
+    it('can get `getOptions()` from `BelongsToMany` relationship with preload', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(3)->create();
+
+        livewire(TestSelectWithPreloadedBelongsToManyRelationship::class, ['record' => $user])
+            ->assertFormComponentExists('teams', function (Select $select) use ($teams): bool {
+                $options = $select->getOptions();
+
+                expect($options)->toHaveCount(3);
+                expect(array_values($options))->toContain($teams[0]->name);
+                expect(array_values($options))->toContain($teams[1]->name);
+                expect(array_values($options))->toContain($teams[2]->name);
+
+                return true;
+            });
+    });
+
+    it('can get `getSearchResults()` from `BelongsToMany` relationship', function (): void {
+        Team::factory()->create(['name' => 'Alpha Team']);
+        Team::factory()->create(['name' => 'Beta Team']);
+        Team::factory()->create(['name' => 'Gamma Group']);
+
+        livewire(TestSelectWithSearchableBelongsToManyRelationship::class)
+            ->assertFormComponentExists('teams', function (Select $select): bool {
+                $results = $select->getSearchResults('Team');
+
+                expect($results)->toHaveCount(2);
+                expect(array_values($results))->toContain('Alpha Team');
+                expect(array_values($results))->toContain('Beta Team');
+
+                return true;
+            });
+    });
+
+    it('can get `getOptionLabels()` from `BelongsToMany` relationship with preload', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(2)->create();
+        $user->teams()->attach($teams);
+
+        livewire(TestSelectWithPreloadedBelongsToManyRelationship::class, ['record' => $user])
+            ->assertFormComponentExists('teams', function (Select $select) use ($teams): bool {
+                $labels = $select->getOptionLabels();
+
+                expect($labels)->toHaveCount(2);
+                expect(array_values($labels))->toContain($teams[0]->name);
+                expect(array_values($labels))->toContain($teams[1]->name);
+
+                return true;
+            });
+    });
+
+    it('can read its state in a relationship name callback', function (bool $usesGet): void {
+        $team = Team::factory()->create();
+
+        Schema::make(Livewire::make())
+            ->model(User::class)
+            ->statePath('data')
+            ->components([
+                $select = Select::make('team_id')
+                    ->relationship($usesGet
+                        ? static fn (Get $get): string => $get('team_id') ? 'team' : 'posts'
+                        : static fn ($state): string => $state ? 'team' : 'posts', 'name'),
+            ])
+            ->fill(['team_id' => (string) $team->getKey()]);
+
+        expect($select->getState())->toBe($team->getKey())
+            ->and($select->getOptionLabel())->toBe($team->name);
+    })->with(['`$state`' => false, '`Get`' => true]);
+
+    it('preserves numeric-looking string primary keys when resolving relationship labels', function (bool $isMultiple): void {
+        DatabaseSchema::create('select_categories', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('name');
+            $table->string('parent_id')->nullable();
+        });
+
+        try {
+            DB::table('select_categories')->insert([
+                ['id' => '123', 'name' => 'Numeric category'],
+                ['id' => 'ABC', 'name' => 'Alphabetic category'],
+            ]);
+
+            $fieldName = $isMultiple ? 'children' : 'parent_id';
+
+            Schema::make(Livewire::make())
+                ->model(SelectCategoryWithStringKey::class)
+                ->statePath('data')
+                ->components([
+                    $select = Select::make($fieldName)
+                        ->relationship($isMultiple ? 'children' : 'parent', 'name')
+                        ->multiple($isMultiple),
+                ])
+                ->fill([$fieldName => $isMultiple ? ['123'] : '123']);
+
+            expect($isMultiple ? $select->getOptionLabels() : $select->getOptionLabel())
+                ->toBe($isMultiple ? [123 => 'Numeric category'] : 'Numeric category');
+            expect($select->getState())->toBe($isMultiple ? ['123'] : '123');
+        } finally {
+            DatabaseSchema::dropIfExists('select_categories');
+        }
+    })->with(['single' => false, 'multiple' => true]);
+
+    it('returns empty array for `getOptions()` when relationship is searchable without preload', function (): void {
+        User::factory()->count(3)->create();
+
+        livewire(TestSelectWithSearchableBelongsToRelationship::class)
+            ->assertFormComponentExists('author_id', function (Select $select): bool {
+                expect($select->getOptions())->toBe([]);
+
+                return true;
+            });
+    });
+
+    it('returns options when relationship is searchable with preload', function (): void {
+        $users = User::factory()->count(3)->create();
+        $post = Post::factory()->create(['author_id' => $users[0]->id]);
+
+        livewire(TestSelectWithPreloadedBelongsToRelationship::class, ['record' => $post])
+            ->assertFormComponentExists('author_id', function (Select $select): bool {
+                $options = $select->getOptions();
+
+                expect($options)->toHaveCount(3);
+
+                return true;
+            });
+    });
+
+    it('can use `modifyQueryUsing` to filter relationship options', function (): void {
+        User::factory()->create(['name' => 'Admin User']);
+        User::factory()->create(['name' => 'Normal User']);
+        User::factory()->create(['name' => 'Admin Manager']);
+
+        livewire(TestSelectWithModifiedRelationshipQuery::class)
+            ->assertFormComponentExists('author_id', function (Select $select): bool {
+                $options = $select->getOptions();
+
+                expect($options)->toHaveCount(2);
+                expect(array_values($options))->toContain('Admin User');
+                expect(array_values($options))->toContain('Admin Manager');
+                expect(array_values($options))->not->toContain('Normal User');
+
+                return true;
+            });
+    });
+
+    it('can use `getOptionLabelFromRecordUsing()` for custom relationship labels', function (): void {
+        User::factory()->create(['name' => 'John', 'email' => 'john@example.com']);
+        User::factory()->create(['name' => 'Jane', 'email' => 'jane@example.com']);
+
+        livewire(TestSelectWithCustomRelationshipLabel::class)
+            ->assertFormComponentExists('author_id', function (Select $select): bool {
+                $options = $select->getOptions();
+
+                expect(array_values($options))->toContain('John (john@example.com)');
+                expect(array_values($options))->toContain('Jane (jane@example.com)');
+
+                return true;
+            });
+    });
 });
 
-describe('save state branches', function (): void {
+describe('relationship state', function (): void {
+    it('can resolve a `key()` that reads `getSelectedRecord()`', function (bool $hasMountedAction): void {
+        $team = Team::factory()->create();
+        $user = User::factory()->create(['team_id' => $team->getKey()]);
+        $livewire = Livewire::make()->data(['team_id' => (string) $team->getKey()]);
+
+        if ($hasMountedAction) {
+            $livewire->mountedActions = [['name' => 'inspect', 'context' => [], 'arguments' => []]];
+        }
+
+        $keyEvaluations = 0;
+        $select = Select::make('team_id')
+            ->relationship('team', 'name')
+            ->key(function (Select $component) use (&$keyEvaluations): string {
+                if (++$keyEvaluations > 10) {
+                    throw new RuntimeException('The component key depends recursively on itself.');
+                }
+
+                return 'team-' . $component->getSelectedRecord()?->getKey();
+            });
+
+        Schema::make($livewire)
+            ->model($user)
+            ->statePath('data')
+            ->components([$select])
+            ->getComponents();
+
+        expect($select->getKey())->toBe('data.team-' . $team->getKey());
+    })->with([false, true]);
+
     it('returns early from `fillStateFromRelationship()` when state is already filled', function (): void {
         $teams = Team::factory()->count(2)->create();
         $user = User::factory()->create(['team_id' => $teams->first()->id]);
@@ -535,18 +1821,118 @@ describe('save state branches', function (): void {
         $teamB = Team::factory()->create();
         $user = User::factory()->create(['team_id' => $teamA->id]);
 
-        livewire(SelectWithBelongsToRelationship::class, ['record' => $user])
-            ->assertFormComponentExists('team_id', function (Select $component) use ($teamA, $teamB): bool {
-                $component->getRecord()->wasRecentlyCreated = true;
-                $component->getRecord()->team_id = $teamA->id;
+        $schema = Schema::make(Livewire::make())
+            ->model($user)
+            ->statePath('data')
+            ->components([
+                $select = Select::make('team_id')->relationship('team', 'name'),
+            ])
+            ->fill();
 
-                $component->state((string) $teamB->id);
-                $component->saveStateToRelationship();
+        $select->state((string) $teamB->id);
+        $schema->getState();
 
-                expect($component->getRecord()->team_id)->toBe($teamA->id);
+        expect($user->team_id)->toBe($teamA->id)
+            ->and($user->fresh()->team_id)->toBe($teamA->id);
+    });
 
-                return true;
-            });
+    it('keeps records excluded by a query returned from `modifyQueryUsing` related when saving', function (): void {
+        $user = User::factory()->create();
+        $publishedPost = Post::factory()->create(['author_id' => $user->id, 'is_published' => true]);
+        $draftPost = Post::factory()->create(['author_id' => $user->id, 'is_published' => false]);
+        $includedTeam = Team::factory()->create(['name' => 'Alpha Team']);
+        $excludedTeam = Team::factory()->create(['name' => 'Beta Team']);
+        $user->teams()->attach([$includedTeam->id, $excludedTeam->id]);
+
+        Schema::make(Livewire::make())
+            ->model($user)
+            ->statePath('data')
+            ->components([
+                $postsSelect = Select::make('posts')
+                    ->multiple()
+                    ->relationship('posts', 'title', modifyQueryUsing: fn (Builder $query): Builder => $query->clone()->where('is_published', true)),
+                $teamsSelect = Select::make('teams')
+                    ->multiple()
+                    ->relationship('teams', 'name', modifyQueryUsing: fn (Builder $query): Builder => $query->clone()->where('teams.name', 'like', 'Alpha%')),
+            ])
+            ->fill([]);
+
+        expect($teamsSelect->getState())->toBe([$includedTeam->id]);
+
+        $postsSelect->state([]);
+        $postsSelect->saveStateToRelationship();
+
+        $teamsSelect->state([]);
+        $teamsSelect->saveStateToRelationship();
+
+        expect($publishedPost->fresh()->author_id)->toBeNull()
+            ->and($draftPost->fresh()->author_id)->toBe($user->id)
+            ->and($user->teams()->pluck('teams.id')->all())->toBe([$excludedTeam->id]);
+
+        $postsSelect->state([(string) $publishedPost->id]);
+        $postsSelect->saveStateToRelationship();
+
+        expect($publishedPost->fresh()->author_id)->toBe($user->id);
+    });
+
+    it('only loads records included by `modifyQueryUsing` into the state of a `HasMany` relationship', function (Closure $modifyQueryUsing): void {
+        $user = User::factory()->create();
+        $publishedPost = Post::factory()->create(['author_id' => $user->id, 'is_published' => true]);
+        $draftPost = Post::factory()->create(['author_id' => $user->id, 'is_published' => false]);
+
+        Schema::make(Livewire::make())
+            ->model($user)
+            ->statePath('data')
+            ->components([
+                $postsSelect = Select::make('posts')
+                    ->multiple()
+                    ->relationship('posts', 'title', modifyQueryUsing: $modifyQueryUsing),
+            ])
+            ->fill([]);
+
+        expect($postsSelect->getState())->toBe([$publishedPost->id]);
+
+        $postsSelect->saveStateToRelationship();
+
+        expect($publishedPost->fresh()->author_id)->toBe($user->id)
+            ->and($draftPost->fresh()->author_id)->toBe($user->id);
+    })->with([
+        'modified query' => [fn (Builder $query): Builder => $query->where('is_published', true)],
+        'returned query' => [fn (Builder $query): Builder => $query->clone()->where('is_published', true)],
+    ]);
+
+    it('does not load a record excluded by `modifyQueryUsing` into the state of a `HasOne` relationship', function (): void {
+        $user = User::factory()->create();
+        Post::factory()->create(['author_id' => $user->id, 'is_published' => true, 'rating' => 2]);
+
+        Schema::make(Livewire::make())
+            ->model($user)
+            ->statePath('data')
+            ->components([
+                $publishedPostSelect = Select::make('publishedPost')
+                    ->relationship('publishedPost', 'title', modifyQueryUsing: fn (Builder $query): Builder => $query->where('rating', '>=', 5)),
+            ])
+            ->fill([]);
+
+        expect($publishedPostSelect->getState())->toBeNull();
+    });
+
+    it('loads the related keys into the state of a `HasMany` relationship when `modifyQueryUsing` joins another table', function (): void {
+        User::factory()->count(5)->create();
+        $user = User::factory()->create();
+        $posts = Post::factory()->count(2)->create(['author_id' => $user->id]);
+
+        Schema::make(Livewire::make())
+            ->model($user)
+            ->statePath('data')
+            ->components([
+                $postsSelect = Select::make('posts')
+                    ->multiple()
+                    ->relationship('posts', 'title', modifyQueryUsing: fn (Builder $query): Builder => $query->join('users as owners', 'owners.id', '=', 'posts.author_id')),
+            ])
+            ->fill([]);
+
+        expect($postsSelect->getState())->toEqualCanonicalizing($posts->modelKeys());
     });
 
     it('treats saving a `HasManyThrough` relationship as a no-op', function (): void {
@@ -617,6 +2003,122 @@ describe('save state branches', function (): void {
 
                 return [];
             });
+    });
+});
+
+describe('`BelongsToMany` relationship', function (): void {
+    it('can use `BelongsToMany` relationship as multiple select', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(3)->create();
+        $user->teams()->attach($teams);
+
+        expect($user->teams)->toHaveCount(3);
+
+        livewire(TestComponentWithBelongsToManyMultipleSelect::class, ['record' => $user])
+            ->assertSchemaStateSet(function (array $state) use ($teams): void {
+                expect($state['teams'])->toEqualCanonicalizing($teams->pluck('id')->map(strval(...))->all());
+            });
+    });
+
+    it('can save `BelongsToMany` relationship as multiple select', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(3)->create();
+        $user->teams()->attach($teams->first());
+
+        expect($user->teams)->toHaveCount(1);
+
+        $newTeamIds = $teams->take(2)->pluck('id')->map(fn ($id) => (string) $id)->all();
+
+        livewire(TestComponentWithBelongsToManyMultipleSelect::class, ['record' => $user])
+            ->fillForm(['teams' => $newTeamIds])
+            ->call('save');
+
+        $user->refresh();
+        expect($user->teams)->toHaveCount(2);
+        expect($user->teams->pluck('id')->sort()->values()->all())->toBe($teams->take(2)->pluck('id')->sort()->values()->all());
+    });
+
+    it('invalidates the cached `BelongsToMany` relationship after save so a subsequent reload does not re-attach detached rows', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(2)->create();
+        $user->teams()->attach($teams);
+
+        $component = livewire(TestComponentWithEagerLoadedBelongsToManyMultipleSelect::class, ['record' => $user])
+            ->fillForm(['teams' => []])
+            ->call('save');
+
+        expect($user->fresh()->teams)->toHaveCount(0);
+
+        $component->assertSchemaStateSet(['teams' => []]);
+
+        $component->call('save');
+
+        expect($user->fresh()->teams)->toHaveCount(0);
+    });
+
+    it('can use `BelongsToMany` relationship as single select', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(3)->create();
+        $user->teams()->attach($teams);
+
+        expect($user->teams)->toHaveCount(3);
+
+        livewire(TestComponentWithBelongsToManySelect::class, ['record' => $user])
+            ->assertSchemaStateSet([
+                'teams' => (string) $user->teams->first()->getKey(),
+            ]);
+    });
+
+    it('can save `BelongsToMany` relationship as single select', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(3)->create();
+        $user->teams()->attach($teams->take(2));
+
+        expect($user->teams)->toHaveCount(2);
+
+        $newTeamId = (string) $teams->last()->id;
+
+        livewire(TestComponentWithBelongsToManySelect::class, ['record' => $user])
+            ->fillForm(['teams' => $newTeamId])
+            ->call('save');
+
+        $user->refresh();
+        expect($user->teams)->toHaveCount(1);
+        expect($user->teams->first()->id)->toBe($teams->last()->id);
+    });
+
+    it('can save `BelongsToMany` with `pivotData()` via `syncWithPivotValues()`', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(2)->create();
+
+        livewire(TestSelectWithBelongsToManyAndPivotData::class, ['record' => $user])
+            ->fillForm(['teams' => $teams->pluck('id')->map(fn ($id) => (string) $id)->all()])
+            ->call('save');
+
+        $pivotRows = DB::table('team_user')
+            ->where('user_id', $user->id)
+            ->get();
+
+        expect($pivotRows)->toHaveCount(2);
+        expect($pivotRows->first()->role)->toBe('editor');
+        expect($pivotRows->last()->role)->toBe('editor');
+    });
+
+    it('can detach and re-sync `BelongsToMany` with `pivotData()`', function (): void {
+        $user = User::factory()->create();
+        $teams = Team::factory()->count(3)->create();
+        $user->teams()->attach($teams);
+
+        livewire(TestSelectWithBelongsToManyAndPivotData::class, ['record' => $user])
+            ->fillForm(['teams' => $teams->take(1)->pluck('id')->map(fn ($id) => (string) $id)->all()])
+            ->call('save');
+
+        $pivotRows = DB::table('team_user')
+            ->where('user_id', $user->id)
+            ->get();
+
+        expect($pivotRows)->toHaveCount(1);
+        expect($pivotRows->first()->role)->toBe('editor');
     });
 });
 
@@ -780,6 +2282,34 @@ describe('eager loading', function (): void {
         expect($queriesSaved)->toBe(2, "Expected to save 2 queries with eager loading, but saved {$queriesSaved}");
     });
 
+    it('remembers relationship options for `Repeater` items separately for each relationship query', function (): void {
+        Team::resolveRelationUsing('usersNamedAfterTeam', static fn (Team $team): BelongsToMany => $team->belongsToMany(User::class)
+            ->where('users.name', 'like', "{$team->name}%"));
+
+        $company = Company::factory()->create();
+        Team::factory()->count(2)->create(['company_id' => $company->id, 'name' => 'Alpha']);
+        Team::factory()->create(['company_id' => $company->id, 'name' => 'Beta']);
+        $alphaUser = User::factory()->create(['name' => 'Alpha User']);
+        $betaUser = User::factory()->create(['name' => 'Beta User']);
+
+        DB::enableQueryLog();
+
+        $repeater = livewire(RepeaterWithPreloadedSelectScopedByItem::class, ['record' => $company->fresh()])
+            ->instance()
+            ->getSchema('form')
+            ->getComponent('teams');
+
+        $options = collect($repeater->getItems())
+            ->map(static fn (Schema $item): array => [$item->getRecord()->name, array_keys(collect($item->getFlatComponents())->first(static fn ($component): bool => $component instanceof Select)->getOptions())])
+            ->values()
+            ->all();
+
+        expect($options)->toEqualCanonicalizing([['Alpha', [$alphaUser->id]], ['Alpha', [$alphaUser->id]], ['Beta', [$betaUser->id]]]);
+
+        // Items with the same relationship query share their options, so both "Alpha" teams only query them once.
+        expect(collect(DB::getQueryLog())->pluck('query')->filter(static fn (string $query): bool => str_contains($query, 'like') && str_contains($query, 'order by')))->toHaveCount(2);
+    });
+
     it('can load state from a `BelongsToMany` relationship inside a Repeater using eager loaded data without additional queries', function (): void {
         $undoRepeaterFake = Repeater::fake();
 
@@ -917,6 +2447,731 @@ describe('eager loading', function (): void {
 
         $queriesSaved = $queriesWithoutEagerLoading - $queriesWithEagerLoading;
         expect($queriesSaved)->toBe(2, "Expected to save 2 queries with eager loading, but saved {$queriesSaved}");
+    });
+});
+
+describe('rendering', function (): void {
+    it('can render with static `options()`', function (): void {
+        livewire(RenderSelectWithStaticOptions::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Electronics')
+            ->assertSeeHtml('Clothing');
+    });
+
+    it('can render with `options()` from `Closure`', function (): void {
+        livewire(RenderSelectWithClosureOptions::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Electronics');
+    });
+
+    it('can render with `options()` from enum', function (): void {
+        livewire(RenderSelectWithEnumOptions::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('One')
+            ->assertSeeHtml('Two');
+    });
+
+    it('can render with `multiple()`', function (): void {
+        livewire(RenderSelectWithMultiple::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `multiple()` set via `Closure`', function (): void {
+        livewire(RenderSelectWithClosureMultiple::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `searchable()`', function (): void {
+        livewire(RenderSelectWithSearchable::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `boolean()`', function (): void {
+        livewire(RenderSelectWithBoolean::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Yes')
+            ->assertSeeHtml('No');
+    });
+
+    it('can render with `boolean()` custom labels', function (): void {
+        livewire(RenderSelectWithBooleanCustomLabels::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Enabled')
+            ->assertSeeHtml('Disabled');
+    });
+
+    it('can render with `boolean()` custom placeholder', function (): void {
+        livewire(RenderSelectWithBooleanCustomPlaceholder::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Choose...');
+    });
+
+    it('can render with `reorderable()`', function (): void {
+        livewire(RenderSelectWithReorderable::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `reorderable()` set via `Closure`', function (): void {
+        livewire(RenderSelectWithClosureReorderable::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `position()`', function (): void {
+        livewire(RenderSelectWithPosition::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `position()` set via `Closure`', function (): void {
+        livewire(RenderSelectWithClosurePosition::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `wrapOptionLabels(false)`', function (): void {
+        livewire(RenderSelectWithNoWrapOptionLabels::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `dynamicOptions()`', function (): void {
+        livewire(RenderSelectWithDynamicOptions::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `dynamicOptions()` set via `Closure`', function (): void {
+        livewire(RenderSelectWithClosureDynamicOptions::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `maxItemsMessage()`', function (): void {
+        livewire(RenderSelectWithMaxItemsMessage::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `maxItemsMessage()` set via `Closure`', function (): void {
+        livewire(RenderSelectWithClosureMaxItemsMessage::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `optionsLimit()` set via `Closure`', function (): void {
+        livewire(RenderSelectWithClosureOptionsLimit::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `disableOptionWhen()`', function (): void {
+        livewire(RenderSelectWithDisabledOption::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Active')
+            ->assertSeeHtml('Archived');
+    });
+
+    it('can render with `allowHtml()`', function (): void {
+        livewire(RenderSelectWithAllowHtml::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `native(false)`', function (): void {
+        livewire(RenderSelectWithNonNative::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `createOptionForm()`', function (): void {
+        livewire(RenderSelectWithCreateOptionForm::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with `editOptionForm()`', function (): void {
+        livewire(RenderSelectWithEditOptionForm::class)
+            ->assertSuccessful();
+    });
+
+    it('can render with grouped options', function (): void {
+        livewire(RenderSelectWithGroupedOptions::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Phone')
+            ->assertSeeHtml('Laptop');
+    });
+
+    it('can render with `placeholder()`', function (): void {
+        livewire(RenderSelectWithPlaceholder::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Select an option...');
+    });
+
+    it('renders static options inline in a `native(false)` select', function (): void {
+        livewire(RenderSelectWithStaticNonNativeOptions::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Electronics')
+            ->assertSeeHtml('Clothing');
+    });
+
+    it('does not evaluate or render dynamic options in a `native(false)` select with blank state', function (): void {
+        RenderSearchableSelectWithClosureOptions::$optionsEvaluations = 0;
+
+        livewire(RenderSearchableSelectWithClosureOptions::class)
+            ->assertSuccessful()
+            ->set('data.note', 'Updated')
+            ->assertDontSeeHtml('Electronics')
+            ->assertDontSeeHtml('Clothing');
+
+        expect(RenderSearchableSelectWithClosureOptions::$optionsEvaluations)->toBe(0);
+    });
+
+    it('still returns dynamic options from `getOptionsForJs()` when they are not rendered inline', function (): void {
+        livewire(RenderSearchableSelectWithClosureOptions::class)
+            ->assertFormComponentExists('category', function (Select $select): bool {
+                return $select->getOptionsForJs() === [
+                    ['label' => 'Electronics', 'value' => 'electronics', 'isDisabled' => false],
+                    ['label' => 'Clothing', 'value' => 'clothing', 'isDisabled' => false],
+                ];
+            });
+    });
+
+    it('renders the label of the selected dynamic option without rendering the other options', function (): void {
+        livewire(RenderSearchableSelectWithClosureOptionsAndState::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Clothing')
+            ->assertDontSeeHtml('Electronics');
+    });
+
+    it('renders the labels of the selected dynamic options in a `multiple()` select without rendering the other options', function (): void {
+        livewire(RenderMultipleSelectWithClosureOptionsAndState::class)
+            ->assertSuccessful()
+            ->assertSeeHtml('Clothing')
+            ->assertSeeHtml('Books')
+            ->assertDontSeeHtml('Electronics');
+    });
+
+    it('omits fallback labels from initial select configuration without changing public getters', function (string $source, bool $isMultiple, bool $allowsHtml): void {
+        $fallback = '<em>Unmatched & literal</em>';
+        $select = Select::make('category')->native(false)->multiple($isMultiple)->allowHtml($allowsHtml)
+            ->options($source === 'grouped' ? ['Group' => ['known' => 'Known']] : ['known' => 'Known']);
+
+        if ($source === 'callback') {
+            $select->getOptionLabelUsing(static fn (): ?string => null)
+                ->getOptionLabelsUsing(static fn (): array => [$fallback => null]);
+        }
+
+        Schema::make(livewire(RenderSelectWithNonNative::class)->instance())
+            ->statePath('data')->components([$select])
+            ->fill(['category' => $isMultiple ? [$fallback] : $fallback]);
+
+        expect($isMultiple ? $select->getOptionLabels() : $select->getOptionLabel())
+            ->toBe($isMultiple ? [$fallback => $fallback] : $fallback);
+
+        expect($select->toEmbeddedHtml())
+            ->toContain('initialOptionLabel: null,')
+            ->toContain('initialOptionLabels: [],');
+    })->with(['static', 'grouped', 'callback'])->with([false, true])->with([false, true]);
+
+    it('preserves configured HTML labels in initial select configuration', function (bool $usesHtmlString, bool $isMultiple, bool $allowsHtml): void {
+        $label = $usesHtmlString ? new HtmlString('<b>Configured</b>') : '<b>Configured</b>';
+        $select = Select::make('category')->native(false)->multiple($isMultiple)->allowHtml($allowsHtml)
+            ->options(['known' => $label]);
+
+        Schema::make(livewire(RenderSelectWithNonNative::class)->instance())
+            ->statePath('data')->components([$select])
+            ->fill(['category' => $isMultiple ? ['known'] : 'known']);
+
+        expect($isMultiple ? $select->getOptionLabels() : $select->getOptionLabel())
+            ->toBe($isMultiple ? ['known' => $label] : (string) $label);
+
+        $configuration = $isMultiple
+            ? 'initialOptionLabels: ' . Js::from([['label' => $label, 'value' => 'known', 'isDisabled' => false]])
+            : 'initialOptionLabel: ' . Js::from((string) $label);
+
+        expect($select->toEmbeddedHtml())->toContain($configuration);
+    })->with([false, true])->with([false, true])->with([false, true]);
+});
+
+describe('browser interactions', function (): void {
+    it('renders unmatched HTML-like select state as text while preserving configured HTML labels in the browser', function (): void {
+        $this->actingAs(User::factory()->create());
+        $fallback = SelectBrowserTest::FALLBACK_VALUE;
+        $single = '[data-testid="fallback-single"] [role="combobox"]';
+        $refreshed = '[data-testid="fallback-refreshed"] button[aria-haspopup="listbox"]';
+        $page = visit('/select-browser-test?fallbackLabels=1');
+
+        $page->assertSeeIn($single, $fallback)
+            ->assertScript('document.querySelector(\'' . $single . '\').textContent', $fallback)
+            ->assertScript('Array.from(document.querySelectorAll(\'[data-testid="fallback-multiple"] [data-value]\')).some(badge => badge.textContent === ' . Js::from($fallback) . ')', true)
+            ->assertScript('Array.from(document.querySelectorAll(\'[data-testid="fallback-multiple"] button[aria-label]\')).some(button => button.getAttribute("aria-label").endsWith(' . Js::from($fallback) . '))', true)
+            ->assertSeeIn('[data-testid="fallback-multiple"] b', 'Known & trusted')
+            ->assertSeeIn('[data-testid="fallback-multiple"] [data-value="42"]', '42')
+            ->assertScript('document.querySelector(\'[data-testid="fallback-multiple"] [data-value="42"] button\').getAttribute("aria-label").endsWith("42")', true)
+            ->assertSeeIn('[data-testid="fallback-text"] [data-value="known"]', '<b>Known &amp; trusted</b>')
+            ->assertScript('document.querySelector(\'[data-testid="fallback-text"] [data-value="known"] button\').getAttribute("aria-label").endsWith("<b>Known &amp; trusted</b>")', true)
+            ->assertMissing('[data-testid="fallback-text"] b')
+            ->click('[data-testid="fallback-multiple"] button[aria-label="Load values"]')
+            ->assertSeeIn('[data-testid="fallback-multiple"] b', 'Fetched & trusted')
+            ->assertScript('document.querySelector(\'[data-testid="fallback-multiple"] [data-value="fetched"] button\').getAttribute("aria-label").endsWith("Fetched & trusted")', true)
+            ->assertScript('Array.from(document.querySelectorAll(\'[data-testid="fallback-multiple"] [data-value]\')).some(badge => badge.textContent === ' . Js::from($fallback) . ')', true)
+            ->assertSeeIn('[data-testid="fallback-multiple"] [data-value="42"]', '42')
+            ->assertSeeIn($refreshed . ' b', 'Callback & trusted')
+            ->click('[data-testid="fallback-refreshed"] button[aria-label="Refresh label"]')
+            ->assertSeeIn($refreshed, $fallback)
+            ->assertScript('document.querySelector(\'' . $refreshed . '\').textContent', $fallback)
+            ->assertScript('window.fallbackMarker ?? null', null)
+            ->assertMissing('[data-testid^="fallback-"] svg[onload]')
+            ->assertNoAccessibilityIssues();
+
+        $page->inDarkMode()->assertNoAccessibilityIssues();
+    });
+
+    it('can search static options after selected labels are removed and restored', function (bool $isGrouped): void {
+        $this->actingAs(User::factory()->create());
+        $field = '[data-testid="fallback-stale"]';
+        $launcher = $field . ' button[aria-haspopup="listbox"]';
+        $search = $field . ' input[role="combobox"]';
+        $option = $field . ' [role="option"][data-value="stale"]';
+        $toggle = $field . ' button[aria-label="Toggle label"]';
+        $page = visit('/select-browser-test?fallbackLabels=1&hasGroupedStaleOptions=' . (int) $isGrouped);
+
+        $page->assertSeeIn($launcher . ' b', 'Stale & trusted')
+            ->click($toggle)
+            ->assertMissing($launcher . ' b')
+            ->assertScript('document.querySelector(\'' . $launcher . '\').textContent', 'stale')
+            ->click($launcher)
+            ->type($search, 'trusted')
+            ->assertSeeIn($field . ' [role="option"][data-value="other"]', 'Other & trusted')
+            ->assertMissing($option)
+            ->assertMissing($field . ' [role="group"][aria-label="Stale group"]')
+            ->keys($search, 'Escape')
+            ->click($toggle)
+            ->assertSeeIn($launcher . ' b', 'Stale & trusted')
+            ->click($launcher)
+            ->type($search, 'Stale')
+            ->assertSeeIn($option, 'Stale & trusted')
+            ->clear($search)
+            ->assertScript('Array.from(document.querySelectorAll(\'' . $field . ' [role="option"]\')).map(option => option.dataset.value)', ['stale', 'other']);
+
+        if ($isGrouped) {
+            $page->assertSeeIn($field . ' [role="group"][aria-label="Stale group"] [role="option"]', 'Stale & trusted')
+                ->assertAttribute($option, 'aria-disabled', 'true');
+        } else {
+            $page->click($field . ' button[aria-label="Clear selection"]')
+                ->click($launcher)
+                ->type($search, 'Stale')
+                ->click($option)
+                ->assertSeeIn($launcher . ' b', 'Stale & trusted');
+        }
+
+        $page->assertNoJavaScriptErrors();
+
+        if ($isGrouped) {
+            $page->assertNoAccessibilityIssues();
+            $page->inDarkMode()->assertNoAccessibilityIssues();
+        }
+    })->with([
+        'flat options' => false,
+        'grouped options' => true,
+    ]);
+
+    it('can select, search, and clear options in select dropdowns in the browser', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $browser = visit('/select-browser-test');
+
+        $browser
+            ->assertDontSee('One')
+            ->assertDontSee('Two')
+            ->click('[data-testid="single-select"] .fi-select-input-btn')
+            ->assertSee('One')
+            ->assertSee('Two')
+            ->click('Two')
+            ->assertDontSee('One')
+            ->assertSee('Two')
+            ->assertNoSmoke()
+            ->assertNoAccessibilityIssues();
+
+        $browser
+            ->assertDontSee('Apple')
+            ->assertDontSee('Cherry')
+            ->click('[data-testid="multiple-select"] .fi-select-input-btn')
+            ->assertSee('Apple')
+            ->click('Apple')
+            ->click('Cherry')
+            ->keys('[data-testid="multiple-select"] .fi-select-input-btn', 'Escape')
+            ->assertSee('Apple')
+            ->assertSee('Cherry')
+            ->assertNoSmoke();
+
+        $browser
+            ->assertDontSee('Purple')
+            ->click('[data-testid="searchable-select"] .fi-select-input-btn')
+            ->assertSee('Red')
+            ->assertSee('Purple')
+            ->type('[data-testid="searchable-select"] .fi-select-input-search-ctn input', 'púr')
+            ->assertSee('Purple')
+            ->assertDontSee('Red')
+            ->click('Purple')
+            ->assertSee('Purple')
+            ->assertNoSmoke();
+
+        $browser
+            ->assertDontSee('Active')
+            ->click('[data-testid="clearable-select"] .fi-select-input-btn')
+            ->assertSee('Active')
+            ->click('Active')
+            ->assertSee('Active')
+            ->click('[data-testid="clearable-select"] .fi-select-input-value-remove-btn')
+            ->assertDontSee('Active')
+            ->assertNoSmoke();
+
+        visit('/select-browser-test')
+            ->inDarkMode()
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('can navigate options using keyboard in a `native(false)` select dropdown in the browser', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->assertDontSee('Two')
+            ->click('[data-testid="single-select"] .fi-select-input-btn')
+            ->assertSee('One')
+            ->assertPresent('[data-testid="single-select"] [role="combobox"]:focus')
+            ->assertScript('document.querySelectorAll(\'[data-testid="single-select"] [role="option"][tabindex="0"]\').length', 0)
+            ->keys('[data-testid="single-select"] [role="combobox"]', ['ArrowDown', 'Enter'])
+            ->assertDontSee('One')
+            ->assertSee('Two')
+            ->assertNoSmoke()
+            ->assertNoAccessibilityIssues();
+
+        visit('/select-browser-test')
+            ->inDarkMode()
+            ->keys('[data-testid="single-select"] [role="combobox"]', 'Enter')
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('can create an option using `createOptionForm()` in the browser', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->assertDontSee('New status')
+            ->click('[data-testid="create-option-action-trigger"]')
+            ->assertVisible('[data-testid="create-option-action-modal"]')
+            ->assertPresent('[data-testid="create-option-name-input"]:focus')
+            ->click('Cancel')
+            ->assertPresent('[data-testid="create-option-action-trigger"]:focus')
+            ->click('[data-testid="create-option-action-trigger"]')
+            ->assertVisible('[data-testid="create-option-action-modal"]')
+            ->assertPresent('[data-testid="create-option-name-input"]:focus')
+            ->type('[data-testid="create-option-name-input"]', 'New status')
+            ->click('[data-testid="create-option-action-modal"] button[type="submit"]')
+            ->assertMissing('[data-testid="create-option-action-modal"]')
+            ->assertSee('New status')
+            ->assertPresent('[data-testid="create-option-action-trigger"]:focus')
+            ->assertNoSmoke();
+    });
+
+    it('can remove individual items from a `multiple()` select dropdown in the browser', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $page = visit('/select-browser-test');
+
+        $page
+            ->assertDontSee('Apple')
+            ->assertDontSee('Banana')
+            ->click('[data-testid="multiple-select"] .fi-select-input-btn')
+            ->assertNoAccessibilityIssues()
+            ->assertSee('Apple')
+            ->click('Apple')
+            ->click('Banana')
+            ->assertNoAccessibilityIssues()
+            ->keys('[data-testid="multiple-select"] input[role="combobox"]', 'Shift+Tab')
+            ->assertPresent('[data-testid="multiple-select"] [aria-label="Remove Banana"]:focus')
+            ->assertAttribute('[data-testid="multiple-select"] button[aria-haspopup="listbox"]', 'aria-expanded', 'false')
+            ->assertSee('Apple')
+            ->assertSee('Banana')
+            ->keys('[data-testid="multiple-select"] [aria-label="Remove Apple"]', 'Enter')
+            ->assertPresent('[data-testid="multiple-select"] [aria-label="Remove Banana"]:focus')
+            ->assertDontSee('Apple')
+            ->assertSee('Banana')
+            ->keys('[data-testid="multiple-select"] [aria-label="Remove Banana"]', 'Enter')
+            ->assertPresent('[data-testid="multiple-select"] button[aria-haspopup="listbox"]:focus')
+            ->assertDontSee('Banana')
+            ->assertNoSmoke();
+
+        $page->inDarkMode()
+            ->click('[data-testid="multiple-select"] button[aria-haspopup="listbox"]')
+            ->assertNoAccessibilityIssues()
+            ->click('[data-testid="multiple-select"] [role="option"][data-value="apple"]')
+            ->click('[data-testid="multiple-select"] [role="option"][data-value="banana"]')
+            ->assertPresent('[data-testid="multiple-select"] [aria-label="Remove Banana"]')
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('shows "no options" message when dynamic options returns empty array', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->click('[data-testid="dynamic-empty-options-select"] .fi-select-input-btn')
+            ->assertSeeIn('[data-testid="dynamic-empty-options-select"] [role="status"]', 'No options available')
+            ->assertNoSmoke();
+    });
+
+    it('shows options when dynamic options returns options', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->click('[data-testid="dynamic-with-options-select"] .fi-select-input-btn')
+            ->assertSee('Option 1')
+            ->assertSee('Option 2')
+            ->assertMissing('[data-testid="dynamic-with-options-select"] .fi-select-input-message')
+            ->assertNoSmoke();
+    });
+
+    it('shows "no options" message when dynamic options and search returns empty array', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->click('[data-testid="dynamic-options-and-search-empty-select"] .fi-select-input-btn')
+            ->assertSeeIn('[data-testid="dynamic-options-and-search-empty-select"] [role="status"]', 'No options available')
+            ->assertNoSmoke();
+    });
+
+    it('shows "no options" message when static options is empty array', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->click('[data-testid="static-empty-options-select"] .fi-select-input-btn')
+            ->assertSeeIn('[data-testid="static-empty-options-select"] [role="status"]', 'No options available')
+            ->assertNoSmoke();
+    });
+
+    it('shows options when dynamic options returns non-empty array', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->click('[data-testid="dynamic-options-with-results-select"] .fi-select-input-btn')
+            ->assertSee('Dynamic Option 1')
+            ->assertSee('Dynamic Option 2')
+            ->assertMissing('[data-testid="dynamic-options-with-results-select"] .fi-select-input-message')
+            ->assertNoSmoke();
+    });
+
+    it('shows the selected label of a dynamic options select and loads its options when opened', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->assertSeeIn('[data-testid="dynamic-options-with-default-select"] .fi-select-input-btn', 'Preset Option 2')
+            ->assertDontSee('Preset Option 1')
+            ->click('[data-testid="dynamic-options-with-default-select"] .fi-select-input-btn')
+            ->assertSee('Preset Option 1')
+            ->click('Preset Option 1')
+            ->assertSeeIn('[data-testid="dynamic-options-with-default-select"] .fi-select-input-btn', 'Preset Option 1')
+            ->assertNoSmoke();
+    });
+
+    it('shows the selected labels of a dynamic options `multiple()` select and loads its options when opened', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->assertPresent('[data-testid="multiple-dynamic-options-with-default-select"] [aria-label="Remove Shelf Option 1"]')
+            ->assertPresent('[data-testid="multiple-dynamic-options-with-default-select"] [aria-label="Remove Shelf Option 3"]')
+            ->assertDontSee('Shelf Option 2')
+            ->click('[data-testid="multiple-dynamic-options-with-default-select"] .fi-select-input-btn')
+            ->assertSee('Shelf Option 2')
+            ->click('Shelf Option 2')
+            ->keys('[data-testid="multiple-dynamic-options-with-default-select"] .fi-select-input-btn', 'Escape')
+            ->assertPresent('[data-testid="multiple-dynamic-options-with-default-select"] [aria-label="Remove Shelf Option 2"]')
+            ->assertNoSmoke();
+    });
+
+    it('restores initial options when clearing a search', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $page = visit('/select-browser-test');
+
+        $page
+            ->click('#dynamic-select')
+            ->assertCount('[role="listbox"]:visible [role="option"]', 2)
+            ->type('[data-testid="dynamic-options-with-results-select"] input[role="combobox"]', 'result')
+            ->assertSeeIn('[data-testid="dynamic-options-with-results-select"] [role="option"]', 'Search Result 1')
+            ->clear('[data-testid="dynamic-options-with-results-select"] input[role="combobox"]')
+            ->assertCount('[role="listbox"]:visible [role="option"]', 2)
+            ->keys('[data-testid="dynamic-options-with-results-select"] input[role="combobox"]', 'Enter')
+            ->assertSeeIn('#dynamic-select', 'Dynamic Option 1')
+            ->assertNoSmoke();
+    });
+
+    it('keeps option navigation and keyboard removal on stable owners in a non-searchable `multiple()` select', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $page = visit('/select-browser-test');
+        $owner = '[data-testid="nonsearchable-multiple-select"] [role="combobox"]';
+        $activeValue = 'document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.dataset.value ?? null';
+
+        $page
+            ->keys($owner, 'Enter')
+            ->assertPresent($owner . ':focus')
+            ->assertScript($activeValue, 'website')
+            ->assertMissing('[data-testid="nonsearchable-multiple-select"] [role="option"][data-value="mobile"]')
+            ->keys($owner, 'ArrowDown')
+            ->assertScript($activeValue, 'newsletter')
+            ->assertMissing('[data-testid="nonsearchable-multiple-select"] [aria-label="Remove Newsletter"]')
+            ->keys($owner, 'End')
+            ->assertScript($activeValue, 'print')
+            ->keys($owner, 'Home')
+            ->assertScript($activeValue, 'website')
+            ->assertNoAccessibilityIssues()
+            ->keys($owner, ['ArrowDown', 'Enter'])
+            ->assertPresent('[data-testid="nonsearchable-multiple-select"] [aria-label="Remove Newsletter"]')
+            ->assertPresent($owner . ':focus')
+            ->assertScript($activeValue, 'website')
+            ->keys($owner, 'Escape')
+            ->keys('[data-testid="nonsearchable-multiple-select"] [aria-label="Remove Newsletter"]', 'Enter')
+            ->assertMissing('[data-testid="nonsearchable-multiple-select"] [aria-label="Remove Newsletter"]')
+            ->assertPresent($owner . ':focus')
+            ->click('[data-testid="toggle-select-disabled"]')
+            ->assertDisabled($owner)
+            ->assertPresent('[data-testid="toggle-select-disabled"]:focus')
+            ->click('[data-testid="toggle-select-disabled"]')
+            ->assertEnabled($owner)
+            ->keys($owner, 'Enter')
+            ->assertPresent($owner . ':focus')
+            ->assertScript($activeValue, 'website')
+            ->keys($owner, 'p')
+            ->assertScript($activeValue, 'print')
+            ->assertMissing('[data-testid="nonsearchable-multiple-select"] [aria-label="Remove Print"]')
+            ->assertNoSmoke();
+
+        $page->inDarkMode()->keys($owner, 'Enter')
+            ->assertVisible('[data-testid="nonsearchable-multiple-select"] [role="listbox"]')
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('keeps search editing, descriptions, and sequential focus on the searchable select owners', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $page = visit('/select-browser-test');
+        $launcher = '[data-testid="searchable-select"] button[aria-haspopup="listbox"]';
+        $search = '[data-testid="searchable-select"] input[role="combobox"]';
+        $activeValue = 'document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.dataset.value ?? null';
+
+        $page
+            ->click('label[for="searchable-status"]')
+            ->assertPresent($search . ':focus')
+            ->assertAttribute($search, 'aria-required', 'true')
+            ->assertScript('document.activeElement.getAttribute("aria-describedby").split(/\\s+/).every(id => !!document.getElementById(id))', true)
+            ->keys($search, ['ArrowDown', 'ArrowDown', 'Home'])
+            ->assertScript($activeValue, 'green')
+            ->assertPresent($search . ':focus')
+            ->assertNoAccessibilityIssues()
+            ->keys($search, 'Shift+Tab')
+            ->assertPresent($launcher . ':focus')
+            ->assertAttribute($launcher, 'aria-expanded', 'false')
+            ->keys($launcher, 'Enter')
+            ->keys($search, 'Tab')
+            ->assertPresent('[data-testid="nonsearchable-multiple-select"] [role="combobox"]:focus')
+            ->click('Save')
+            ->assertAttribute($launcher, 'aria-invalid', 'true')
+            ->click($launcher)
+            ->assertAttribute($search, 'aria-invalid', 'true')
+            ->assertScript('document.activeElement.getAttribute("aria-describedby").split(/\\s+/).some(id => id.endsWith("-error") && !!document.getElementById(id))', true)
+            ->assertNoAccessibilityIssues()
+            ->type($search, 'pur')
+            ->keys($search, ['ArrowDown', 'Enter'])
+            ->assertPresent($launcher . ':focus')
+            ->keys('[data-testid="single-select"] [role="combobox"]', ['Enter', 'Enter'])
+            ->click('Save')
+            ->assertScript('document.querySelector(\'[data-testid="searchable-select"] button[aria-haspopup="listbox"]\').hasAttribute("aria-invalid")', false)
+            ->assertNoSmoke();
+
+        $darkPage = $page->inDarkMode();
+        $darkPage->click($launcher)
+            ->assertPresent($search . ':focus')
+            ->assertNoAccessibilityIssues()
+            ->keys($search, 'Escape')
+            ->click('Save')
+            ->assertAttribute($launcher, 'aria-invalid', 'true')
+            ->click($launcher)
+            ->assertAttribute($search, 'aria-invalid', 'true')
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('consumes select `Escape` before the containing action modal closes', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $page = visit('/select-browser-test');
+        $launcher = '[data-testid="modal-select"] button[aria-haspopup="listbox"]';
+        $search = '[data-testid="modal-select"] input[role="combobox"]';
+
+        $page
+            ->click('[data-testid="create-option-action-trigger"]')
+            ->assertVisible('[data-testid="create-option-action-modal"]')
+            ->assertPresent('[data-testid="create-option-name-input"]:focus')
+            ->click($launcher)
+            ->keys($search, 'ArrowDown')
+            ->assertPresent($search . ':focus')
+            ->assertNoAccessibilityIssues()
+            ->keys($search, 'Escape')
+            ->assertVisible('[data-testid="create-option-action-modal"]')
+            ->assertPresent($launcher . ':focus')
+            ->keys($launcher, 'Enter')
+            ->assertPresent($search . ':focus')
+            ->keys($search, 'Escape')
+            ->keys($launcher, 'Escape')
+            ->assertMissing('[data-testid="create-option-action-modal"]')
+            ->assertPresent('[data-testid="create-option-action-trigger"]:focus')
+            ->assertNoSmoke();
+
+        $page->inDarkMode()
+            ->click('[data-testid="create-option-action-trigger"]')
+            ->assertVisible('[data-testid="create-option-action-modal"]')
+            ->assertPresent('[data-testid="create-option-name-input"]:focus')
+            ->click($launcher)
+            ->assertPresent($search . ':focus')
+            ->assertNoAccessibilityIssues();
+    });
+
+    it('only adds one remove button when selecting multiple options in sequence', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
+            ->assertSee('First')
+            ->click('First')
+            ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->assertCount('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn', 1)
+            ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
+            ->assertSee('Second')
+            ->click('Second')
+            ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->assertCount('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn', 1)
+            ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
+            ->assertSee('Third')
+            ->click('Third')
+            ->assertCount('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn', 1)
+            ->assertNoSmoke();
+    });
+
+    it('removes the clear button when selection is cleared', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
+            ->assertSee('First')
+            ->click('First')
+            ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
+            ->assertNoSmoke();
+    });
+
+    it('does not show another native `Select` option for a missing value in the browser', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        visit('/select-browser-test')
+            ->select('[data-testid="native-dynamic-options-context-select"]', 'first')
+            ->assertPresent('[data-testid="native-dynamic-options-value-select"] option[value="first_only"]')
+            ->select('[data-testid="native-dynamic-options-value-select"]', 'first_only')
+            ->assertValue('[data-testid="native-dynamic-options-value-select"]', 'first_only')
+            ->select('[data-testid="native-dynamic-options-context-select"]', 'second')
+            ->assertMissing('[data-testid="native-dynamic-options-value-select"] option[value="first_only"]')
+            ->assertValue('[data-testid="native-dynamic-options-value-select"]', '')
+            ->assertNoSmoke();
     });
 });
 
@@ -1259,6 +3514,40 @@ class SelectWithBelongsToRelationship extends Component implements HasActions, H
     }
 }
 
+class SelectWithEditableBelongsToRelationship extends Component implements HasActions, HasSchemas
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+
+    public $data = [];
+
+    public User $record;
+
+    public function mount(): void
+    {
+        $this->form->fill([]);
+    }
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                Select::make('team_id')
+                    ->relationship('team', 'name')
+                    ->editOptionForm([
+                        TextInput::make('name'),
+                    ]),
+            ])
+            ->model($this->record)
+            ->statePath('data');
+    }
+
+    public function render(): View
+    {
+        return view('livewire.form');
+    }
+}
+
 class SelectWithHasManyRelationship extends Component implements HasActions, HasSchemas
 {
     use InteractsWithActions;
@@ -1406,6 +3695,43 @@ class RepeaterWithSelectBelongsToManyRelationship extends Component implements H
     }
 }
 
+class RepeaterWithPreloadedSelectScopedByItem extends Component implements HasActions, HasSchemas
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+
+    public $data = [];
+
+    public Company $record;
+
+    public function mount(): void
+    {
+        $this->form->fill([]);
+    }
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                Repeater::make('teams')
+                    ->relationship('teams')
+                    ->schema([
+                        Select::make('users')
+                            ->relationship('usersNamedAfterTeam', 'name')
+                            ->multiple()
+                            ->preload(),
+                    ]),
+            ])
+            ->model($this->record)
+            ->statePath('data');
+    }
+
+    public function render(): View
+    {
+        return view('livewire.form');
+    }
+}
+
 class RepeaterWithSelectBelongsToManyRelationshipEagerLoaded extends Component implements HasActions, HasSchemas
 {
     use InteractsWithActions;
@@ -1445,779 +3771,6 @@ class RepeaterWithSelectBelongsToManyRelationshipEagerLoaded extends Component i
         return view('livewire.form');
     }
 }
-
-describe('browser interactions', function (): void {
-    it('can select an option from a `native(false)` select dropdown in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Select Test')
-                ->assertSee('Single Select')
-                ->assertDontSee('One')
-                ->assertDontSee('Two')
-                ->click('[data-testid="single-select"] .fi-select-input-btn')
-                ->assertSee('One')
-                ->assertSee('Two')
-                ->click('Two')
-                ->assertDontSee('One')
-                ->assertSee('Two')
-                ->assertNoSmoke()
-                ->assertNoAccessibilityIssues();
-
-            visit('/select-test')
-                ->inDarkMode()
-                ->assertNoAccessibilityIssues();
-        });
-    });
-
-    it('can select multiple options from a `multiple()` select dropdown in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Multiple Select')
-                ->assertDontSee('Apple')
-                ->assertDontSee('Cherry')
-                ->click('[data-testid="multiple-select"] .fi-select-input-btn')
-                ->assertSee('Apple')
-                ->click('Apple')
-                ->click('Cherry')
-                ->keys('[data-testid="multiple-select"] .fi-select-input-btn', 'Escape')
-                ->assertSee('Apple')
-                ->assertSee('Cherry')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('can navigate options using keyboard in a `native(false)` select dropdown in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Single Select')
-                ->assertDontSee('Two')
-                ->click('[data-testid="single-select"] .fi-select-input-btn')
-                ->assertSee('One')
-                ->keys('[data-testid="single-select"] .fi-select-input-option.fi-selected', ['ArrowDown', 'Enter'])
-                ->assertDontSee('One')
-                ->assertSee('Two')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('can search and select an option in a `searchable()` select dropdown in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Searchable Select')
-                ->assertDontSee('Purple')
-                ->click('[data-testid="searchable-select"] .fi-select-input-btn')
-                ->assertSee('Red')
-                ->assertSee('Purple')
-                ->type('[data-testid="searchable-select"] .fi-select-input-search-ctn input', 'pur')
-                ->assertSee('Purple')
-                ->assertDontSee('Red')
-                ->click('Purple')
-                ->assertSee('Purple')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('can clear a selected value in a `native(false)` select dropdown in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Clearable Select')
-                ->assertDontSee('Active')
-                ->click('[data-testid="clearable-select"] .fi-select-input-btn')
-                ->assertSee('Active')
-                ->click('Active')
-                ->assertSee('Active')
-                ->click('[data-testid="clearable-select"] .fi-select-input-value-remove-btn')
-                ->assertDontSee('Active')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('can remove individual items from a `multiple()` select dropdown in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Multiple Select')
-                ->assertDontSee('Apple')
-                ->assertDontSee('Banana')
-                ->click('[data-testid="multiple-select"] .fi-select-input-btn')
-                ->assertSee('Apple')
-                ->click('Apple')
-                ->click('Banana')
-                ->keys('[data-testid="multiple-select"] .fi-select-input-btn', 'Escape')
-                ->assertSee('Apple')
-                ->assertSee('Banana')
-                ->click('[data-testid="multiple-select"] [aria-label="Remove Apple"]')
-                ->assertDontSee('Apple')
-                ->assertSee('Banana')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('shows "no options" message when dynamic options returns empty array', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Dynamic Empty Options')
-                ->click('[data-testid="dynamic-empty-options-select"] .fi-select-input-btn')
-                ->assertSee('No options available')
-                ->assertSee('No options available')
-                ->assertDontSee('Loading')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('shows options when dynamic options returns options', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Dynamic With Options')
-                ->click('[data-testid="dynamic-with-options-select"] .fi-select-input-btn')
-                ->assertSee('Option 1')
-                ->assertSee('Option 1')
-                ->assertSee('Option 2')
-                ->assertDontSee('No options available')
-                ->assertDontSee('Loading')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('shows "no options" message when dynamic options and search returns empty array', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Dynamic Options And Search Empty')
-                ->click('[data-testid="dynamic-options-and-search-empty-select"] .fi-select-input-btn')
-                ->assertSee('No options available')
-                ->assertSee('No options available')
-                ->assertDontSee('Loading')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('shows "no options" message when static options is empty array', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Static Empty Options')
-                ->click('[data-testid="static-empty-options-select"] .fi-select-input-btn')
-                ->assertSee('No options available')
-                ->assertSee('No options available')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('shows options when dynamic options returns non-empty array', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Dynamic Options With Results')
-                ->click('[data-testid="dynamic-options-with-results-select"] .fi-select-input-btn')
-                ->assertSee('Dynamic Option 1')
-                ->assertSee('Dynamic Option 1')
-                ->assertSee('Dynamic Option 2')
-                ->assertDontSee('No options available')
-                ->assertDontSee('Loading')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('only adds one remove button when selecting multiple options in sequence', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Clearable With Placeholder')
-                // Verify no remove button initially (placeholder shown)
-                ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                // Select first option
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
-                ->assertSee('First')
-                ->click('First')
-                // Verify exactly one remove button exists
-                ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                ->assertScript('document.querySelectorAll(\'[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn\').length', 1)
-                // Select second option
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
-                ->assertSee('Second')
-                ->click('Second')
-                // Verify still exactly one remove button exists (not duplicated)
-                ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                ->assertScript('document.querySelectorAll(\'[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn\').length', 1)
-                // Select third option
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
-                ->assertSee('Third')
-                ->click('Third')
-                // Verify still exactly one remove button exists
-                ->assertScript('document.querySelectorAll(\'[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn\').length', 1)
-                ->assertNoSmoke();
-        });
-    });
-
-    it('removes the clear button when selection is cleared', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Clearable With Placeholder')
-                // Verify no remove button initially
-                ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                // Select an option
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
-                ->assertSee('First')
-                ->click('First')
-                // Verify remove button exists
-                ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                // Clear the selection
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                // Verify remove button is gone and placeholder is shown
-                ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                ->assertSee('Select an option...')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('adds clearable class only when an option is selected', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->assertSee('Clearable With Placeholder')
-                // Verify no clearable class initially
-                ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-ctn-clearable')
-                // Select an option
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-btn')
-                ->assertSee('First')
-                ->click('First')
-                // Verify clearable class is added
-                ->assertVisible('[data-testid="clearable-with-placeholder-select"] .fi-select-input-ctn-clearable')
-                // Clear the selection
-                ->click('[data-testid="clearable-with-placeholder-select"] .fi-select-input-value-remove-btn')
-                // Verify clearable class is removed
-                ->assertMissing('[data-testid="clearable-with-placeholder-select"] .fi-select-input-ctn-clearable')
-                ->assertNoSmoke();
-        });
-    });
-
-    it('does not show another native `Select` option for a missing value in the browser', function (): void {
-        retry(10, function (): void {
-            $this->actingAs(User::factory()->create());
-
-            visit('/select-test')
-                ->select('[data-testid="native-dynamic-options-context-select"]', 'first')
-                ->waitForEvent('networkidle')
-                ->select('[data-testid="native-dynamic-options-value-select"]', 'first_only')
-                ->assertValue('[data-testid="native-dynamic-options-value-select"]', 'first_only')
-                ->select('[data-testid="native-dynamic-options-context-select"]', 'second')
-                ->waitForEvent('networkidle')
-                ->assertValue('[data-testid="native-dynamic-options-value-select"]', '')
-                ->assertNoSmoke();
-        });
-    });
-});
-
-describe('option labels', function (): void {
-    it('can get `getOptionLabel()` from flat options', function (): void {
-        livewire(TestSelectWithFlatOptions::class)
-            ->fillForm(['category' => 'electronics'])
-            ->assertFormComponentExists('category', function (Select $select): bool {
-                expect($select->getOptionLabel())->toBe('Electronics');
-
-                return true;
-            });
-    });
-
-    it('can get `getOptionLabel()` from grouped options', function (): void {
-        livewire(TestSelectWithGroupedOptions::class)
-            ->fillForm(['product' => 'laptop'])
-            ->assertFormComponentExists('product', function (Select $select): bool {
-                expect($select->getOptionLabel())->toBe('Laptop');
-
-                return true;
-            });
-    });
-
-    it('returns state as default when option not found in `getOptionLabel()`', function (): void {
-        livewire(TestSelectWithFlatOptions::class)
-            ->fillForm(['category' => 'unknown'])
-            ->assertFormComponentExists('category', function (Select $select): bool {
-                expect($select->getOptionLabel())->toBe('unknown');
-
-                return true;
-            });
-    });
-
-    it('returns `null` when option not found and `withDefault` is `false` in `getOptionLabel()`', function (): void {
-        livewire(TestSelectWithFlatOptions::class)
-            ->fillForm(['category' => 'unknown'])
-            ->assertFormComponentExists('category', function (Select $select): bool {
-                expect($select->getOptionLabel(withDefault: false))->toBeNull();
-
-                return true;
-            });
-    });
-
-    it('can get `getOptionLabel()` using custom `getOptionLabelUsing()` closure', function (): void {
-        livewire(TestSelectWithCustomOptionLabel::class)
-            ->fillForm(['category' => 'electronics'])
-            ->assertFormComponentExists('category', function (Select $select): bool {
-                expect($select->getOptionLabel())->toBe('ELECTRONICS');
-
-                return true;
-            });
-    });
-
-    it('can get `getOptionLabels()` from flat options for multiple select', function (): void {
-        livewire(TestMultipleSelectWithFlatOptions::class)
-            ->fillForm(['categories' => ['electronics', 'books']])
-            ->assertFormComponentExists('categories', function (Select $select): bool {
-                expect($select->getOptionLabels())->toBe([
-                    'electronics' => 'Electronics',
-                    'books' => 'Books',
-                ]);
-
-                return true;
-            });
-    });
-
-    it('can get `getOptionLabels()` from grouped options for multiple select', function (): void {
-        livewire(TestMultipleSelectWithGroupedOptions::class)
-            ->fillForm(['products' => ['laptop', 'shirt']])
-            ->assertFormComponentExists('products', function (Select $select): bool {
-                expect($select->getOptionLabels())->toBe([
-                    'laptop' => 'Laptop',
-                    'shirt' => 'Shirt',
-                ]);
-
-                return true;
-            });
-    });
-
-    it('returns value as default when option not found in `getOptionLabels()`', function (): void {
-        livewire(TestMultipleSelectWithFlatOptions::class)
-            ->fillForm(['categories' => ['electronics', 'unknown']])
-            ->assertFormComponentExists('categories', function (Select $select): bool {
-                expect($select->getOptionLabels())->toBe([
-                    'electronics' => 'Electronics',
-                    'unknown' => 'unknown',
-                ]);
-
-                return true;
-            });
-    });
-
-    it('excludes missing options when `withDefaults` is `false` in `getOptionLabels()`', function (): void {
-        livewire(TestMultipleSelectWithFlatOptions::class)
-            ->fillForm(['categories' => ['electronics', 'unknown']])
-            ->assertFormComponentExists('categories', function (Select $select): bool {
-                expect($select->getOptionLabels(withDefaults: false))->toBe([
-                    'electronics' => 'Electronics',
-                ]);
-
-                return true;
-            });
-    });
-
-});
-
-describe('options', function (): void {
-    it('can get `getOptions()` from static array', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'electronics' => 'Electronics',
-                'clothing' => 'Clothing',
-            ]);
-
-        expect($select->getOptions())->toBe([
-            'electronics' => 'Electronics',
-            'clothing' => 'Clothing',
-        ]);
-    });
-
-    it('can get `getOptions()` from closure', function (): void {
-        $select = Select::make('category')
-            ->options(fn (): array => [
-                'electronics' => 'Electronics',
-                'clothing' => 'Clothing',
-            ]);
-
-        expect($select->getOptions())->toBe([
-            'electronics' => 'Electronics',
-            'clothing' => 'Clothing',
-        ]);
-    });
-
-    it('can get `getOptions()` from enum class string', function (): void {
-        $select = Select::make('category')
-            ->options(StringBackedEnum::class);
-
-        $options = $select->getOptions();
-
-        expect($options)->toBe([
-            'one' => 'One',
-            'two' => 'Two',
-            'three' => 'Three',
-        ]);
-    });
-
-    it('can check if option is disabled using `isOptionDisabled()`', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'active' => 'Active',
-                'inactive' => 'Inactive',
-                'archived' => 'Archived',
-            ])
-            ->disableOptionWhen(fn (string $value): bool => $value === 'archived');
-
-        expect($select->isOptionDisabled('active', 'Active'))->toBeFalse();
-        expect($select->isOptionDisabled('archived', 'Archived'))->toBeTrue();
-    });
-
-    it('can get enabled options using `getEnabledOptions()`', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'active' => 'Active',
-                'inactive' => 'Inactive',
-                'archived' => 'Archived',
-            ])
-            ->disableOptionWhen(fn (string $value): bool => $value === 'archived');
-
-        expect($select->getEnabledOptions())->toBe([
-            'active' => 'Active',
-            'inactive' => 'Inactive',
-        ]);
-    });
-
-    it('can get enabled options from grouped options using `getEnabledOptions()`', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'Status' => [
-                    'active' => 'Active',
-                    'archived' => 'Archived',
-                ],
-                'Type' => [
-                    'normal' => 'Normal',
-                    'premium' => 'Premium',
-                ],
-            ])
-            ->disableOptionWhen(fn (string $value): bool => in_array($value, ['archived', 'premium']));
-
-        expect($select->getEnabledOptions())->toBe([
-            'active' => 'Active',
-            'normal' => 'Normal',
-        ]);
-    });
-
-    it('returns `true` for `hasDisabledOptions()` when closure is set', function (): void {
-        $select = Select::make('category')
-            ->options(['a' => 'A', 'b' => 'B'])
-            ->disableOptionWhen(fn (string $value): bool => $value === 'b');
-
-        expect($select->hasDisabledOptions())->toBeTrue();
-    });
-
-    it('returns `false` for `hasDisabledOptions()` when no closure is set', function (): void {
-        $select = Select::make('category')
-            ->options(['a' => 'A', 'b' => 'B']);
-
-        expect($select->hasDisabledOptions())->toBeFalse();
-    });
-
-});
-
-describe('JS transform and properties', function (): void {
-    it('can transform options for JS using default transformer', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'electronics' => 'Electronics',
-                'clothing' => 'Clothing',
-            ]);
-
-        $transformed = $select->getOptionsForJs();
-
-        expect($transformed)->toBe([
-            ['label' => 'Electronics', 'value' => 'electronics', 'isDisabled' => false],
-            ['label' => 'Clothing', 'value' => 'clothing', 'isDisabled' => false],
-        ]);
-    });
-
-    it('can transform grouped options for JS', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'Electronics' => [
-                    'phone' => 'Phone',
-                    'laptop' => 'Laptop',
-                ],
-            ]);
-
-        $transformed = $select->getOptionsForJs();
-
-        expect($transformed)->toBe([
-            [
-                'label' => 'Electronics',
-                'options' => [
-                    ['label' => 'Phone', 'value' => 'phone', 'isDisabled' => false],
-                    ['label' => 'Laptop', 'value' => 'laptop', 'isDisabled' => false],
-                ],
-            ],
-        ]);
-    });
-
-    it('marks disabled options in JS transform', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'active' => 'Active',
-                'archived' => 'Archived',
-            ])
-            ->disableOptionWhen(fn (string $value): bool => $value === 'archived');
-
-        $transformed = $select->getOptionsForJs();
-
-        expect($transformed)->toBe([
-            ['label' => 'Active', 'value' => 'active', 'isDisabled' => false],
-            ['label' => 'Archived', 'value' => 'archived', 'isDisabled' => true],
-        ]);
-    });
-
-    it('can use custom `transformOptionsForJsUsing()` callback', function (): void {
-        $select = Select::make('category')
-            ->options([
-                'electronics' => 'Electronics',
-            ])
-            ->transformOptionsForJsUsing(fn (Select $component, array $options): array => collect($options)
-                ->map(fn ($label, $value): array => ['id' => $value, 'name' => $label])
-                ->values()
-                ->all());
-
-        $transformed = $select->getOptionsForJs();
-
-        expect($transformed)->toBe([
-            ['id' => 'electronics', 'name' => 'Electronics'],
-        ]);
-    });
-
-    it('returns empty array when transforming empty options', function (): void {
-        $select = Select::make('category')
-            ->options([]);
-
-        expect($select->getOptionsForJs())->toBe([]);
-    });
-
-    it('can check `isMultiple()` returns correct value', function (): void {
-        $singleSelect = Select::make('category');
-        $multipleSelect = Select::make('categories')->multiple();
-
-        expect($singleSelect->isMultiple())->toBeFalse();
-        expect($multipleSelect->isMultiple())->toBeTrue();
-    });
-
-    it('can check `isSearchable()` defaults to `true` for multiple select', function (): void {
-        $singleSelect = Select::make('category');
-        $multipleSelect = Select::make('categories')->multiple();
-
-        expect($singleSelect->isSearchable())->toBeFalse();
-        expect($multipleSelect->isSearchable())->toBeTrue();
-    });
-
-    it('can get search results using `getSearchResultsUsing()`', function (): void {
-        $select = Select::make('category')
-            ->getSearchResultsUsing(fn (string $search): array => [
-                'result1' => "Found: {$search}",
-            ]);
-
-        $results = $select->getSearchResults('test');
-
-        expect($results)->toBe([
-            'result1' => 'Found: test',
-        ]);
-    });
-
-    it('returns empty array for `getSearchResults()` when no callback is set', function (): void {
-        $select = Select::make('category');
-
-        expect($select->getSearchResults('test'))->toBe([]);
-    });
-
-    it('can get options limit using `getOptionsLimit()`', function (): void {
-        $defaultSelect = Select::make('category');
-        $limitedSelect = Select::make('category')->optionsLimit(100);
-
-        expect($defaultSelect->getOptionsLimit())->toBe(50);
-        expect($limitedSelect->getOptionsLimit())->toBe(100);
-    });
-
-});
-
-describe('relationship options', function (): void {
-    it('can get `getOptions()` from `BelongsTo` relationship', function (): void {
-        $users = User::factory()->count(3)->create();
-
-        livewire(TestSelectWithBelongsToRelationship::class)
-            ->assertFormComponentExists('author_id', function (Select $select) use ($users): bool {
-                $options = $select->getOptions();
-
-                expect($options)->toHaveCount(3);
-                expect(array_values($options))->toContain($users[0]->name);
-                expect(array_values($options))->toContain($users[1]->name);
-                expect(array_values($options))->toContain($users[2]->name);
-
-                return true;
-            });
-    });
-
-    it('can get `getSearchResults()` from `BelongsTo` relationship', function (): void {
-        User::factory()->create(['name' => 'John Doe']);
-        User::factory()->create(['name' => 'Jane Smith']);
-        User::factory()->create(['name' => 'Bob Johnson']);
-
-        livewire(TestSelectWithSearchableBelongsToRelationship::class)
-            ->assertFormComponentExists('author_id', function (Select $select): bool {
-                $results = $select->getSearchResults('John');
-
-                expect($results)->toHaveCount(2);
-                expect(array_values($results))->toContain('John Doe');
-                expect(array_values($results))->toContain('Bob Johnson');
-
-                return true;
-            });
-    });
-
-    it('can get `getOptionLabel()` from `BelongsTo` relationship with preload', function (): void {
-        $author = User::factory()->create(['name' => 'Test Author']);
-        $post = Post::factory()->create(['author_id' => $author->id]);
-
-        livewire(TestSelectWithPreloadedBelongsToRelationship::class, ['record' => $post])
-            ->assertFormComponentExists('author_id', function (Select $select) use ($author): bool {
-                expect($select->getOptionLabel())->toBe($author->name);
-
-                return true;
-            });
-    });
-
-    it('can get `getOptions()` from `BelongsToMany` relationship with preload', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(3)->create();
-
-        livewire(TestSelectWithPreloadedBelongsToManyRelationship::class, ['record' => $user])
-            ->assertFormComponentExists('teams', function (Select $select) use ($teams): bool {
-                $options = $select->getOptions();
-
-                expect($options)->toHaveCount(3);
-                expect(array_values($options))->toContain($teams[0]->name);
-                expect(array_values($options))->toContain($teams[1]->name);
-                expect(array_values($options))->toContain($teams[2]->name);
-
-                return true;
-            });
-    });
-
-    it('can get `getSearchResults()` from `BelongsToMany` relationship', function (): void {
-        Team::factory()->create(['name' => 'Alpha Team']);
-        Team::factory()->create(['name' => 'Beta Team']);
-        Team::factory()->create(['name' => 'Gamma Group']);
-
-        livewire(TestSelectWithSearchableBelongsToManyRelationship::class)
-            ->assertFormComponentExists('teams', function (Select $select): bool {
-                $results = $select->getSearchResults('Team');
-
-                expect($results)->toHaveCount(2);
-                expect(array_values($results))->toContain('Alpha Team');
-                expect(array_values($results))->toContain('Beta Team');
-
-                return true;
-            });
-    });
-
-    it('can get `getOptionLabels()` from `BelongsToMany` relationship with preload', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(2)->create();
-        $user->teams()->attach($teams);
-
-        livewire(TestSelectWithPreloadedBelongsToManyRelationship::class, ['record' => $user])
-            ->assertFormComponentExists('teams', function (Select $select) use ($teams): bool {
-                $labels = $select->getOptionLabels();
-
-                expect($labels)->toHaveCount(2);
-                expect(array_values($labels))->toContain($teams[0]->name);
-                expect(array_values($labels))->toContain($teams[1]->name);
-
-                return true;
-            });
-    });
-
-    it('returns empty array for `getOptions()` when relationship is searchable without preload', function (): void {
-        User::factory()->count(3)->create();
-
-        livewire(TestSelectWithSearchableBelongsToRelationship::class)
-            ->assertFormComponentExists('author_id', function (Select $select): bool {
-                expect($select->getOptions())->toBe([]);
-
-                return true;
-            });
-    });
-
-    it('returns options when relationship is searchable with preload', function (): void {
-        $users = User::factory()->count(3)->create();
-        $post = Post::factory()->create(['author_id' => $users[0]->id]);
-
-        livewire(TestSelectWithPreloadedBelongsToRelationship::class, ['record' => $post])
-            ->assertFormComponentExists('author_id', function (Select $select): bool {
-                $options = $select->getOptions();
-
-                expect($options)->toHaveCount(3);
-
-                return true;
-            });
-    });
-
-    it('can use `modifyQueryUsing` to filter relationship options', function (): void {
-        User::factory()->create(['name' => 'Admin User']);
-        User::factory()->create(['name' => 'Normal User']);
-        User::factory()->create(['name' => 'Admin Manager']);
-
-        livewire(TestSelectWithModifiedRelationshipQuery::class)
-            ->assertFormComponentExists('author_id', function (Select $select): bool {
-                $options = $select->getOptions();
-
-                expect($options)->toHaveCount(2);
-                expect(array_values($options))->toContain('Admin User');
-                expect(array_values($options))->toContain('Admin Manager');
-                expect(array_values($options))->not->toContain('Normal User');
-
-                return true;
-            });
-    });
-
-    it('can use `getOptionLabelFromRecordUsing()` for custom relationship labels', function (): void {
-        User::factory()->create(['name' => 'John', 'email' => 'john@example.com']);
-        User::factory()->create(['name' => 'Jane', 'email' => 'jane@example.com']);
-
-        livewire(TestSelectWithCustomRelationshipLabel::class)
-            ->assertFormComponentExists('author_id', function (Select $select): bool {
-                $options = $select->getOptions();
-
-                expect(array_values($options))->toContain('John (john@example.com)');
-                expect(array_values($options))->toContain('Jane (jane@example.com)');
-
-                return true;
-            });
-    });
-});
 
 class TestSelectWithFlatOptions extends Livewire
 {
@@ -2878,6 +4431,33 @@ class TestComponentWithDisabledOptions extends Livewire
     }
 }
 
+class TestComponentWithStrictlyComparedDisabledOptions extends Livewire
+{
+    public $data = [];
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                Select::make('rating')
+                    ->options([
+                        1 => 'One',
+                        3 => 'Three',
+                    ])
+                    ->disableOptionWhen(fn ($value): bool => $value === 3),
+                Select::make('isActive')
+                    ->boolean()
+                    ->disableOptionWhen(fn (string $value): bool => $value === '0'),
+            ])
+            ->statePath('data');
+    }
+
+    public function save(): void
+    {
+        $this->form->getState();
+    }
+}
+
 class TestComponentWithMultipleDisabledOptions extends Livewire
 {
     public $data = [];
@@ -2903,498 +4483,6 @@ class TestComponentWithMultipleDisabledOptions extends Livewire
         $this->form->getState();
     }
 }
-
-it('can set `boolean()` options', function (): void {
-    $select = Select::make('active')
-        ->boolean();
-
-    $options = $select->getOptions();
-
-    expect($options)->toHaveCount(2);
-    expect($options[1])->toBe('Yes');
-    expect($options[0])->toBe('No');
-});
-
-it('can set custom labels for `boolean()`', function (): void {
-    $select = Select::make('active')
-        ->boolean(trueLabel: 'Enabled', falseLabel: 'Disabled');
-
-    $options = $select->getOptions();
-
-    expect($options[1])->toBe('Enabled');
-    expect($options[0])->toBe('Disabled');
-});
-
-it('can set `reorderable()`', function (): void {
-    $select = Select::make('items');
-
-    expect($select->isReorderable())->toBeFalse();
-
-    $select->reorderable();
-
-    expect($select->isReorderable())->toBeTrue();
-});
-
-it('can set `position()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getPosition())->toBeNull();
-
-    $select->position('bottom');
-
-    expect($select->getPosition())->toBe('bottom');
-});
-
-it('can set `forceSearchCaseInsensitive()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->isSearchForcedCaseInsensitive())->toBeNull();
-
-    $select->forceSearchCaseInsensitive();
-
-    expect($select->isSearchForcedCaseInsensitive())->toBeTrue();
-});
-
-it('can disable `wrapOptionLabels()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->canOptionLabelsWrap())->toBeTrue();
-
-    $select->wrapOptionLabels(false);
-
-    expect($select->canOptionLabelsWrap())->toBeFalse();
-});
-
-it('can set `dynamicOptions()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->hasDynamicOptions())->toBeFalse();
-
-    $select->dynamicOptions();
-
-    expect($select->hasDynamicOptions())->toBeTrue();
-});
-
-it('can set `maxItemsMessage()`', function (): void {
-    $select = Select::make('items')
-        ->multiple()
-        ->maxItemsMessage('Too many items');
-
-    expect($select->getMaxItemsMessage())->toBe('Too many items');
-});
-
-it('returns `createOption` for `getCreateOptionActionName()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getCreateOptionActionName())->toBe('createOption');
-});
-
-it('returns `editOption` for `getEditOptionActionName()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getEditOptionActionName())->toBe('editOption');
-});
-
-it('returns `false` for `hasCreateOptionActionFormSchema()` by default', function (): void {
-    $select = Select::make('category');
-
-    expect($select->hasCreateOptionActionFormSchema())->toBeFalse();
-});
-
-it('returns `true` for `hasCreateOptionActionFormSchema()` when set', function (): void {
-    $select = Select::make('category')
-        ->createOptionForm([
-            TextInput::make('name'),
-        ]);
-
-    expect($select->hasCreateOptionActionFormSchema())->toBeTrue();
-});
-
-it('returns `false` for `hasEditOptionActionFormSchema()` by default', function (): void {
-    $select = Select::make('category');
-
-    expect($select->hasEditOptionActionFormSchema())->toBeFalse();
-});
-
-it('returns `true` for `hasEditOptionActionFormSchema()` when set', function (): void {
-    $select = Select::make('category')
-        ->editOptionForm([
-            TextInput::make('name'),
-        ]);
-
-    expect($select->hasEditOptionActionFormSchema())->toBeTrue();
-});
-
-it('can set `createOptionUsing()` and retrieve with `getCreateOptionUsing()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getCreateOptionUsing())->toBeNull();
-
-    $callback = static fn (array $data): int => 1;
-    $select->createOptionUsing($callback);
-
-    expect($select->getCreateOptionUsing())->toBe($callback);
-});
-
-it('can set `updateOptionUsing()` and retrieve with `getUpdateOptionUsing()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getUpdateOptionUsing())->toBeNull();
-
-    $callback = static function (array $data): void {};
-    $select->updateOptionUsing($callback);
-
-    expect($select->getUpdateOptionUsing())->toBe($callback);
-});
-
-it('can set `createOptionModalHeading()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getCreateOptionModalHeading())->toBeNull();
-
-    $select->createOptionModalHeading('New Category');
-
-    expect($select->getCreateOptionModalHeading())->toBe('New Category');
-});
-
-it('can set `editOptionModalHeading()`', function (): void {
-    $select = Select::make('category');
-
-    expect($select->getEditOptionModalHeading())->toBeNull();
-
-    $select->editOptionModalHeading('Edit Category');
-
-    expect($select->getEditOptionModalHeading())->toBe('Edit Category');
-});
-
-it('can set `boolean()` with custom `$placeholder`', function (): void {
-    $select = Select::make('active')
-        ->boolean(placeholder: 'Choose...');
-
-    $options = $select->getOptions();
-
-    expect($options)->toHaveCount(2);
-    expect($select->getPlaceholder())->toBe('Choose...');
-});
-
-it('returns fluent `$this` from `manageOptionForm()`', function (): void {
-    $select = Select::make('category');
-
-    $result = $select->manageOptionForm([
-        TextInput::make('name'),
-    ]);
-
-    expect($result)->toBe($select);
-    expect($select->hasCreateOptionActionFormSchema())->toBeTrue();
-    expect($select->hasEditOptionActionFormSchema())->toBeTrue();
-});
-
-it('can set `reorderable()` with a `Closure`', function (): void {
-    $select = Select::make('tags')
-        ->multiple()
-        ->reorderable(static fn (): bool => true);
-
-    expect($select->isReorderable())->toBeTrue();
-});
-
-it('can set `optionsLimit()` with a `Closure`', function (): void {
-    $select = Select::make('category')
-        ->optionsLimit(static fn (): int => 200);
-
-    expect($select->getOptionsLimit())->toBe(200);
-});
-
-it('returns `false` for `hasOptionLabelFromRecordUsingCallback()` by default', function (): void {
-    $select = Select::make('category');
-
-    expect($select->hasOptionLabelFromRecordUsingCallback())->toBeFalse();
-});
-
-it('returns `true` for `hasOptionLabelFromRecordUsingCallback()` when set', function (): void {
-    $select = Select::make('category')
-        ->getOptionLabelFromRecordUsing(static fn ($record): string => $record->name);
-
-    expect($select->hasOptionLabelFromRecordUsingCallback())->toBeTrue();
-});
-
-describe('Closure support', function (): void {
-    it('can set `multiple()` with a `Closure`', function (): void {
-        $select = Select::make('tags')
-            ->multiple(static fn (): bool => true);
-
-        expect($select->isMultiple())->toBeTrue();
-    });
-
-    it('can set `position()` with a `Closure`', function (): void {
-        $select = Select::make('status')
-            ->position(static fn (): string => 'above');
-
-        expect($select->getPosition())->toBe('above');
-    });
-
-    it('can set `dynamicOptions()` with a `Closure`', function (): void {
-        $select = Select::make('status')
-            ->dynamicOptions(static fn (): bool => true);
-
-        expect($select->hasDynamicOptions())->toBeTrue();
-    });
-
-    it('can set `maxItemsMessage()` with a `Closure`', function (): void {
-        $select = Select::make('tags')
-            ->maxItemsMessage(static fn (): string => 'Too many!');
-
-        expect($select->getMaxItemsMessage())->toBe('Too many!');
-    });
-});
-
-describe('relationship metadata', function (): void {
-    it('returns `false` for `hasRelationship()` by default', function (): void {
-        $select = Select::make('team_id');
-
-        expect($select->hasRelationship())->toBeFalse();
-    });
-
-    it('returns `true` for `hasRelationship()` after `relationship()` is called', function (): void {
-        $select = Select::make('team_id')
-            ->relationship('team', 'name');
-
-        expect($select->hasRelationship())->toBeTrue();
-    });
-
-    it('returns `null` for `getRelationshipName()` by default', function (): void {
-        $select = Select::make('team_id');
-
-        expect($select->getRelationshipName())->toBeNull();
-    });
-
-    it('uses field name when `relationship()` name is `null`', function (): void {
-        $select = Select::make('team')
-            ->relationship(titleAttribute: 'name');
-
-        expect($select->getRelationshipName())->toBe('team');
-    });
-
-    it('returns `null` for `getRelationshipTitleAttribute()` by default', function (): void {
-        $select = Select::make('team_id');
-
-        expect($select->getRelationshipTitleAttribute())->toBeNull();
-    });
-});
-
-describe('search columns', function (): void {
-    it('returns `null` for `getSearchColumns()` by default', function (): void {
-        $select = Select::make('team_id');
-
-        expect($select->getSearchColumns())->toBeNull();
-    });
-
-    it('can set search columns via `searchable()` with array', function (): void {
-        $select = Select::make('team_id')
-            ->searchable(['name', 'email']);
-
-        expect($select->getSearchColumns())->toBe(['name', 'email']);
-        expect($select->isSearchable())->toBeTrue();
-    });
-});
-
-describe('`hasDynamicOptions()` logic', function (): void {
-    it('returns `false` by default', function (): void {
-        $select = Select::make('status');
-
-        expect($select->hasDynamicOptions())->toBeFalse();
-    });
-
-    it('can be cleared with `null` to revert to default', function (): void {
-        $select = Select::make('status')
-            ->dynamicOptions()
-            ->dynamicOptions(null);
-
-        expect($select->hasDynamicOptions())->toBeFalse();
-    });
-});
-
-describe('saveRelationshipsUsing BelongsToMany with pivot data', function (): void {
-    it('can save `BelongsToMany` with `pivotData()` via `syncWithPivotValues()`', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(2)->create();
-
-        livewire(TestSelectWithBelongsToManyAndPivotData::class, ['record' => $user])
-            ->fillForm(['teams' => $teams->pluck('id')->map(fn ($id) => (string) $id)->all()])
-            ->call('save');
-
-        $pivotRows = DB::table('team_user')
-            ->where('user_id', $user->id)
-            ->get();
-
-        expect($pivotRows)->toHaveCount(2);
-        expect($pivotRows->first()->role)->toBe('editor');
-        expect($pivotRows->last()->role)->toBe('editor');
-    });
-
-    it('can detach and re-sync `BelongsToMany` with `pivotData()`', function (): void {
-        $user = User::factory()->create();
-        $teams = Team::factory()->count(3)->create();
-        $user->teams()->attach($teams);
-
-        livewire(TestSelectWithBelongsToManyAndPivotData::class, ['record' => $user])
-            ->fillForm(['teams' => $teams->take(1)->pluck('id')->map(fn ($id) => (string) $id)->all()])
-            ->call('save');
-
-        $pivotRows = DB::table('team_user')
-            ->where('user_id', $user->id)
-            ->get();
-
-        expect($pivotRows)->toHaveCount(1);
-        expect($pivotRows->first()->role)->toBe('editor');
-    });
-});
-
-describe('rendering', function (): void {
-    it('can render with static `options()`', function (): void {
-        livewire(RenderSelectWithStaticOptions::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Electronics')
-            ->assertSeeHtml('Clothing');
-    });
-
-    it('can render with `options()` from `Closure`', function (): void {
-        livewire(RenderSelectWithClosureOptions::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Electronics');
-    });
-
-    it('can render with `options()` from enum', function (): void {
-        livewire(RenderSelectWithEnumOptions::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('One')
-            ->assertSeeHtml('Two');
-    });
-
-    it('can render with `multiple()`', function (): void {
-        livewire(RenderSelectWithMultiple::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `multiple()` set via `Closure`', function (): void {
-        livewire(RenderSelectWithClosureMultiple::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `searchable()`', function (): void {
-        livewire(RenderSelectWithSearchable::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `boolean()`', function (): void {
-        livewire(RenderSelectWithBoolean::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Yes')
-            ->assertSeeHtml('No');
-    });
-
-    it('can render with `boolean()` custom labels', function (): void {
-        livewire(RenderSelectWithBooleanCustomLabels::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Enabled')
-            ->assertSeeHtml('Disabled');
-    });
-
-    it('can render with `boolean()` custom placeholder', function (): void {
-        livewire(RenderSelectWithBooleanCustomPlaceholder::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Choose...');
-    });
-
-    it('can render with `reorderable()`', function (): void {
-        livewire(RenderSelectWithReorderable::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `reorderable()` set via `Closure`', function (): void {
-        livewire(RenderSelectWithClosureReorderable::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `position()`', function (): void {
-        livewire(RenderSelectWithPosition::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `position()` set via `Closure`', function (): void {
-        livewire(RenderSelectWithClosurePosition::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `wrapOptionLabels(false)`', function (): void {
-        livewire(RenderSelectWithNoWrapOptionLabels::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `dynamicOptions()`', function (): void {
-        livewire(RenderSelectWithDynamicOptions::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `dynamicOptions()` set via `Closure`', function (): void {
-        livewire(RenderSelectWithClosureDynamicOptions::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `maxItemsMessage()`', function (): void {
-        livewire(RenderSelectWithMaxItemsMessage::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `maxItemsMessage()` set via `Closure`', function (): void {
-        livewire(RenderSelectWithClosureMaxItemsMessage::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `optionsLimit()` set via `Closure`', function (): void {
-        livewire(RenderSelectWithClosureOptionsLimit::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `disableOptionWhen()`', function (): void {
-        livewire(RenderSelectWithDisabledOption::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Active')
-            ->assertSeeHtml('Archived');
-    });
-
-    it('can render with `allowHtml()`', function (): void {
-        livewire(RenderSelectWithAllowHtml::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `native(false)`', function (): void {
-        livewire(RenderSelectWithNonNative::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `createOptionForm()`', function (): void {
-        livewire(RenderSelectWithCreateOptionForm::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with `editOptionForm()`', function (): void {
-        livewire(RenderSelectWithEditOptionForm::class)
-            ->assertSuccessful();
-    });
-
-    it('can render with grouped options', function (): void {
-        livewire(RenderSelectWithGroupedOptions::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Phone')
-            ->assertSeeHtml('Laptop');
-    });
-
-    it('can render with `placeholder()`', function (): void {
-        livewire(RenderSelectWithPlaceholder::class)
-            ->assertSuccessful()
-            ->assertSeeHtml('Select an option...');
-    });
-});
 
 class RenderSelectWithStaticOptions extends Livewire
 {
@@ -3611,6 +4699,65 @@ class RenderSelectWithNonNative extends Livewire
     {
         return $form->schema([
             Select::make('category')->options(['a' => 'A', 'b' => 'B'])->native(false),
+        ])->statePath('data');
+    }
+}
+
+class RenderSelectWithStaticNonNativeOptions extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form->schema([
+            Select::make('category')
+                ->options(['electronics' => 'Electronics', 'clothing' => 'Clothing'])
+                ->native(false),
+        ])->statePath('data');
+    }
+}
+
+class RenderSearchableSelectWithClosureOptions extends Livewire
+{
+    public static int $optionsEvaluations = 0;
+
+    public function form(Schema $form): Schema
+    {
+        return $form->schema([
+            TextInput::make('note'),
+            Select::make('category')
+                ->options(static function (): array {
+                    self::$optionsEvaluations++;
+
+                    return ['electronics' => 'Electronics', 'clothing' => 'Clothing'];
+                })
+                ->getSearchResultsUsing(static fn (string $search): array => [])
+                ->disableOptionWhen(static fn (string $value): bool => false)
+                ->searchable(),
+        ])->statePath('data');
+    }
+}
+
+class RenderSearchableSelectWithClosureOptionsAndState extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form->schema([
+            Select::make('category')
+                ->options(static fn (): array => ['electronics' => 'Electronics', 'clothing' => 'Clothing'])
+                ->default('clothing')
+                ->searchable(),
+        ])->statePath('data');
+    }
+}
+
+class RenderMultipleSelectWithClosureOptionsAndState extends Livewire
+{
+    public function form(Schema $form): Schema
+    {
+        return $form->schema([
+            Select::make('categories')
+                ->options(static fn (): array => ['electronics' => 'Electronics', 'clothing' => 'Clothing', 'books' => 'Books'])
+                ->default(['clothing', 'books'])
+                ->multiple(),
         ])->statePath('data');
     }
 }
@@ -3932,5 +5079,24 @@ class SelectWithJsonPathTitleAttribute extends Component implements HasActions, 
     public function render(): View
     {
         return view('livewire.form');
+    }
+}
+
+class SelectCategoryWithStringKey extends Model
+{
+    public $incrementing = false;
+
+    protected $table = 'select_categories';
+
+    protected $keyType = 'string';
+
+    public function children(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_id');
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
     }
 }

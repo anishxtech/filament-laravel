@@ -1,18 +1,15 @@
 ---
 title: Getting started
 ---
-import Aside from "@components/Aside.astro"
-import AutoScreenshot from "@components/AutoScreenshot.astro"
 
 Once you have [installed Filament](introduction/installation#installing-the-panel-builder), you can start building your application.
 
-<Aside variant="info">
-    This guide is for the Filament panel builder. If you are looking to use the Filament UI components outside of a panel, visit the [Components](components) documentation.
-</Aside>
+> [!NOTE]
+> This guide is for the Filament panel builder. If you are looking to use the Filament UI components outside of a panel, visit the [Components](components) documentation.
 
 To start, visit `/admin` and sign in with a user account. You will be redirected to the default dashboard of the panel.
 
-<AutoScreenshot name="panels/dashboard" alt="The default Filament dashboard with widgets" version="4.x" />
+<AutoScreenshot name="panels/dashboard" alt="The default Filament dashboard with widgets" />
 
 ## Resources
 
@@ -29,7 +26,7 @@ Each resource usually has an item in the sidebar, which is automatically registe
 
 To start your journey by creating a resource, visit the [Resources documentation](resources).
 
-<AutoScreenshot name="panels/resources/listing" alt="A resource listing page" version="4.x" />
+<AutoScreenshot name="panels/resources/listing" alt="A resource listing page" />
 
 ## Widgets
 

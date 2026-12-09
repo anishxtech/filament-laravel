@@ -1,11 +1,18 @@
 <?php
 
 use Filament\Forms\Components\MarkdownEditor;
+use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Schema;
+use Filament\Tests\Fixtures\Enums\IntegerBackedEnum;
 use Filament\Tests\Fixtures\Livewire\Livewire;
+use Filament\Tests\Fixtures\Models\Post;
 use Filament\Tests\Fixtures\Models\User;
+use Filament\Tests\Fixtures\Resources\Posts\PostResource;
 use Filament\Tests\TestCase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
@@ -16,30 +23,8 @@ beforeEach(function (): void {
     Artisan::call('filament:assets');
 });
 
-test('fields can be required', function (): void {
-    $errors = [];
-
-    try {
-        Schema::make(Livewire::make())
-            ->statePath('data')
-            ->components([
-                $field = (new MarkdownEditor('content'))
-                    ->required(),
-            ])
-            ->fill([
-                'content' => '',
-            ])
-            ->validate();
-    } catch (ValidationException $exception) {
-        $errors = $exception->validator->errors()->get($field->getStatePath());
-    }
-
-    expect($errors)
-        ->toContain('The content field is required.');
-});
-
 describe('toolbar buttons', function (): void {
-    test('can get default toolbar buttons using `getDefaultToolbarButtons()`', function (): void {
+    it('can get default toolbar buttons using `getDefaultToolbarButtons()`', function (): void {
         $markdownEditor = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -59,7 +44,7 @@ describe('toolbar buttons', function (): void {
             ->and($defaultButtons[4])->toEqual(['undo', 'redo']);
     });
 
-    test('can overwrite toolbar buttons array using `toolbarButtons()`', function (): void {
+    it('can replace toolbar buttons using `toolbarButtons()`', function (): void {
         $markdownEditor = MarkdownEditor::make('content')
             ->toolbarButtons([
                 ['bold', 'italic'],
@@ -75,21 +60,7 @@ describe('toolbar buttons', function (): void {
             ->and($buttons[1])->toEqual(['undo', 'redo']);
     });
 
-    test('can overwrite toolbar buttons with closure using `toolbarButtons()`', function (): void {
-        $markdownEditor = MarkdownEditor::make('content')
-            ->toolbarButtons(fn () => [
-                ['bold', 'italic'],
-            ]);
-
-        $buttons = $markdownEditor->getToolbarButtons();
-
-        expect($buttons)
-            ->toBeArray()
-            ->toHaveCount(1)
-            ->and($buttons[0])->toEqual(['bold', 'italic']);
-    });
-
-    test('can disable specific toolbar buttons using `disableToolbarButtons()`', function (): void {
+    it('can disable specific toolbar buttons using `disableToolbarButtons()`', function (): void {
         $schema = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -101,7 +72,6 @@ describe('toolbar buttons', function (): void {
 
         $buttons = $markdownEditor->getToolbarButtons();
 
-        // Check that `bold`, `italic`, and `attachFiles` buttons are not present
         $flatButtons = array_merge(...$buttons);
 
         expect($flatButtons)
@@ -113,7 +83,7 @@ describe('toolbar buttons', function (): void {
             ->toContain('undo');
     });
 
-    test('can enable additional toolbar buttons using `enableToolbarButtons()`', function (): void {
+    it('can enable additional toolbar buttons using `enableToolbarButtons()`', function (): void {
         $schema = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -125,7 +95,6 @@ describe('toolbar buttons', function (): void {
 
         $buttons = $markdownEditor->getToolbarButtons();
 
-        // Check that all default buttons plus `underline` and `subscript` are present
         $flatButtons = array_merge(...$buttons);
 
         expect($flatButtons)
@@ -135,7 +104,7 @@ describe('toolbar buttons', function (): void {
             ->toContain('subscript');
     });
 
-    test('can disable all toolbar buttons using `disableAllToolbarButtons()`', function (): void {
+    it('can disable all toolbar buttons using `disableAllToolbarButtons()`', function (): void {
         $schema = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -150,7 +119,7 @@ describe('toolbar buttons', function (): void {
         expect($buttons)->toBeArray()->toBeEmpty();
     });
 
-    test('can conditionally disable all toolbar buttons using `disableAllToolbarButtons()`', function (): void {
+    it('can conditionally disable all toolbar buttons using `disableAllToolbarButtons()`', function (): void {
         $markdownEditor = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -164,7 +133,7 @@ describe('toolbar buttons', function (): void {
         expect($buttons)->toBeArray()->not->toBeEmpty();
     });
 
-    test('can check if toolbar button exists using `hasToolbarButton()`', function (): void {
+    it('can check if a toolbar button exists using `hasToolbarButton()`', function (): void {
         $markdownEditor = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -178,7 +147,7 @@ describe('toolbar buttons', function (): void {
             ->and($markdownEditor->hasToolbarButton('nonexistent'))->toBeFalse();
     });
 
-    test('can check if toolbar button exists with array using `hasToolbarButton()`', function (): void {
+    it('can check if any toolbar button in an array exists using `hasToolbarButton()`', function (): void {
         $markdownEditor = Schema::make(Livewire::make())
             ->statePath('data')
             ->components([
@@ -188,10 +157,10 @@ describe('toolbar buttons', function (): void {
 
         expect($markdownEditor->hasToolbarButton(['bold', 'italic']))->toBeTrue()
             ->and($markdownEditor->hasToolbarButton(['nonexistent1', 'nonexistent2']))->toBeFalse()
-            ->and($markdownEditor->hasToolbarButton(['bold', 'nonexistent']))->toBeTrue(); // At least one exists
+            ->and($markdownEditor->hasToolbarButton(['bold', 'nonexistent']))->toBeTrue();
     });
 
-    test('can check if custom toolbar buttons are set using `hasCustomToolbarButtons()`', function (): void {
+    it('can check if custom toolbar buttons are set using `hasCustomToolbarButtons()`', function (): void {
         $markdownEditor = MarkdownEditor::make('content');
 
         expect($markdownEditor->hasCustomToolbarButtons())->toBeFalse();
@@ -211,9 +180,6 @@ describe('toolbar buttons', function (): void {
 
         $buttons = $markdownEditor->getToolbarButtons();
 
-        // The `getToolbarButtons()` method groups consecutive non-array buttons together.
-        // When an array is encountered, it becomes its own group, and any preceding
-        // non-array buttons are grouped into their own group at the end.
         expect($buttons)
             ->toBeArray()
             ->toHaveCount(2)
@@ -238,7 +204,7 @@ describe('toolbar buttons', function (): void {
             ->and($buttons[1])->toEqual(['undo', 'redo']);
     });
 
-    test('cannot use `disableToolbarButtons()` when using closure', function (): void {
+    it('cannot use `disableToolbarButtons()` when using a `Closure`', function (): void {
         $markdownEditor = MarkdownEditor::make('content')
             ->toolbarButtons(fn () => [['bold', 'italic']]);
 
@@ -246,7 +212,7 @@ describe('toolbar buttons', function (): void {
             ->toThrow(LogicException::class, 'You cannot use the `disableToolbarButtons()` method when the toolbar buttons are dynamically returned from a function.');
     });
 
-    test('cannot use `enableToolbarButtons()` when using closure', function (): void {
+    it('cannot use `enableToolbarButtons()` when using a `Closure`', function (): void {
         $markdownEditor = MarkdownEditor::make('content')
             ->toolbarButtons(fn () => [['bold', 'italic']]);
 
@@ -254,9 +220,40 @@ describe('toolbar buttons', function (): void {
             ->toThrow(LogicException::class, 'You cannot use the `enableToolbarButtons()` method when the toolbar buttons are dynamically returned from a function.');
     });
 
+    it('can set toolbar buttons with a `Closure` using `toolbarButtons()`', function (): void {
+        $markdownEditor = MarkdownEditor::make('content')
+            ->toolbarButtons(fn () => [
+                ['bold', 'italic'],
+            ]);
+
+        $buttons = $markdownEditor->getToolbarButtons();
+
+        expect($buttons)
+            ->toBeArray()
+            ->toHaveCount(1)
+            ->and($buttons[0])->toEqual(['bold', 'italic']);
+    });
 });
 
 describe('file attachments', function (): void {
+    it('resolves raw disk paths and honors custom resolver refusals', function (): void {
+        $storage = Storage::fake('public');
+        $path = 'attachments/harmless.txt';
+        $storage->put($path, 'Disk attachment');
+        $editor = MarkdownEditor::make('content')->fileAttachmentsDisk('public');
+
+        expect($editor->getFileAttachmentUrl($path))->toBe($storage->url($path))
+            ->and($editor->getFileAttachmentUrl('missing.txt'))->toBeNull();
+
+        $editor->getFileAttachmentUrlUsing(static fn (): ?string => null);
+
+        expect($editor->getFileAttachmentUrl($path))->toBeNull();
+
+        $editor->getFileAttachmentUrlUsing(null);
+
+        expect($editor->getFileAttachmentUrl($path))->toBe($storage->url($path));
+    });
+
     test('`hasFileAttachments()` returns `true` by default', function (): void {
         $markdownEditor = Schema::make(Livewire::make())
             ->statePath('data')
@@ -370,7 +367,6 @@ describe('file attachments', function (): void {
         $markdownEditor->disableToolbarButtons(['attachFiles']);
         $markdownEditor->fileAttachments(true);
 
-        // File attachments are enabled (drag/drop works), but the toolbar button remains hidden
         expect($markdownEditor->hasFileAttachments())->toBeTrue()
             ->and($markdownEditor->hasToolbarButton('attachFiles'))->toBeFalse();
     });
@@ -418,10 +414,10 @@ describe('file attachment visibility', function (): void {
 });
 
 describe('height constraints', function (): void {
-    it('defaults `getMinHeight()` to `11.25rem`', function (): void {
+    it('defaults `getMinHeight()` to `10rem`', function (): void {
         $editor = MarkdownEditor::make('content');
 
-        expect($editor->getMinHeight())->toBe('11.25rem');
+        expect($editor->getMinHeight())->toBe('10rem');
     });
 
     it('can set `minHeight()`', function (): void {
@@ -438,11 +434,15 @@ describe('height constraints', function (): void {
         expect($editor->getMinHeight())->toBe('15rem');
     });
 
-    it('can clear `minHeight()` with `null`', function (): void {
+    it('can clear `minHeight()` and `maxHeight()` with `null`', function (): void {
         $editor = MarkdownEditor::make('content')
-            ->minHeight(null);
+            ->minHeight('20rem')
+            ->maxHeight('40rem')
+            ->minHeight(null)
+            ->maxHeight(null);
 
-        expect($editor->getMinHeight())->toBeNull();
+        expect($editor->getMinHeight())->toBeNull()
+            ->and($editor->getMaxHeight())->toBeNull();
     });
 
     it('returns `null` for `getMaxHeight()` by default', function (): void {
@@ -480,6 +480,15 @@ describe('length constraints', function (): void {
         expect($editor->getMaxLength())->toBe(1000);
     });
 
+    it('generates `max` rule from `maxLength()`', function (): void {
+        $editor = MarkdownEditor::make('content')
+            ->maxLength(1000);
+
+        $rules = $editor->getLengthValidationRules();
+
+        expect($rules)->toContain('max:1000');
+    });
+
     it('can set `maxLength()` with a `Closure`', function (): void {
         $editor = MarkdownEditor::make('content')
             ->maxLength(static fn (): int => 500);
@@ -500,6 +509,15 @@ describe('length constraints', function (): void {
         expect($editor->getMinLength())->toBe(10);
     });
 
+    it('generates `min` rule from `minLength()`', function (): void {
+        $editor = MarkdownEditor::make('content')
+            ->minLength(10);
+
+        $rules = $editor->getLengthValidationRules();
+
+        expect($rules)->toContain('min:10');
+    });
+
     it('can set `minLength()` with a `Closure`', function (): void {
         $editor = MarkdownEditor::make('content')
             ->minLength(static fn (): int => 5);
@@ -514,24 +532,6 @@ describe('length constraints', function (): void {
         expect($editor->getLength())->toBe(100);
         expect($editor->getMinLength())->toBe(100);
         expect($editor->getMaxLength())->toBe(100);
-    });
-
-    it('generates `max` rule from `maxLength()`', function (): void {
-        $editor = MarkdownEditor::make('content')
-            ->maxLength(1000);
-
-        $rules = $editor->getLengthValidationRules();
-
-        expect($rules)->toContain('max:1000');
-    });
-
-    it('generates `min` rule from `minLength()`', function (): void {
-        $editor = MarkdownEditor::make('content')
-            ->minLength(10);
-
-        $rules = $editor->getLengthValidationRules();
-
-        expect($rules)->toContain('min:10');
     });
 
     it('generates `size` rule from `length()`', function (): void {
@@ -566,7 +566,208 @@ describe('placeholder', function (): void {
     });
 });
 
+describe('validation', function (): void {
+    it('validates numeric state without changing its type', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([MarkdownEditor::make('value')->default($state)])
+            ->fill();
+
+        expect($schema->validate()['data']['value'])->toBe($state)
+            ->and($schema->getState()['value'])->toBe($state);
+    })->with([
+        [123456],
+        [1234.5],
+        ['012345'],
+    ]);
+
+    it('validates integer-backed enum state without changing the saved type', function (string $source): void {
+        $field = MarkdownEditor::make('value');
+
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                ($source === 'repeater')
+                    ? Repeater::make('items')->schema([$field])->default([['value' => IntegerBackedEnum::Two]])
+                    : $field->default(($source === 'default') ? IntegerBackedEnum::Two : null),
+            ])
+            ->fill(($source === 'fill') ? ['value' => IntegerBackedEnum::Two] : null);
+
+        $validatedState = $schema->validate()['data'];
+        $state = $schema->getState();
+
+        if ($source === 'repeater') {
+            $validatedState = Arr::first($validatedState['items']);
+            $state = Arr::first($state['items']);
+        }
+
+        expect($validatedState['value'])->toBe(2)
+            ->and($state['value'])->toBe(IntegerBackedEnum::Two);
+    })->with(['default', 'fill', 'repeater']);
+
+    it('preserves integer-backed enum state passed to `mutateStateForValidationUsing()`', function (): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                MarkdownEditor::make('value')
+                    ->mutateStateForValidationUsing(static fn (IntegerBackedEnum $state): string => (string) ($state->value + 1)),
+            ])
+            ->fill(['value' => IntegerBackedEnum::Two]);
+
+        expect($schema->validate()['data']['value'])->toBe('3')
+            ->and($schema->getState()['value'])->toBe(IntegerBackedEnum::Two);
+    });
+
+    it('rejects non-textual state through schema validation', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([MarkdownEditor::make('value')->default($state)])
+            ->fill();
+
+        expect(fn (): array => $schema->getState())->toThrow(ValidationException::class);
+    })->with([
+        'array' => [['unexpected']],
+        'true' => [true],
+        'false' => [false],
+    ]);
+
+    it('rejects array state by default', function (): void {
+        $field = MarkdownEditor::make('value')->container(Schema::make(Livewire::make()));
+        $validator = Validator::make(['value' => ['unexpected']], ['value' => $field->getValidationRules()]);
+
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->first('value'))->toBe('The value field must be a string.');
+    });
+
+    it('accepts string and nullable state by default', function (): void {
+        $field = MarkdownEditor::make('value')->container(Schema::make(Livewire::make()));
+
+        foreach (['012345', '', null] as $state) {
+            expect(Validator::make(['value' => $state], ['value' => $field->getValidationRules()])->passes())->toBeTrue();
+        }
+    });
+
+    test('fields can be required', function (): void {
+        $errors = [];
+
+        try {
+            Schema::make(Livewire::make())
+                ->statePath('data')
+                ->components([
+                    $field = (new MarkdownEditor('content'))
+                        ->required(),
+                ])
+                ->fill([
+                    'content' => '',
+                ])
+                ->validate();
+        } catch (ValidationException $exception) {
+            $errors = $exception->validator->errors()->get($field->getStatePath());
+        }
+
+        expect($errors)
+            ->toContain('The content field is required.');
+    });
+});
+
 describe('rendering', function (): void {
+    it('applies `minHeight()` and `maxHeight()` to disabled content', function (): void {
+        $html = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                MarkdownEditor::make('content')
+                    ->disabled()
+                    ->minHeight('8rem')
+                    ->maxHeight('12rem'),
+            ])
+            ->getComponents()[0]
+            ->toHtml();
+
+        expect($html)->toContain('--min-height: 8rem')
+            ->and($html)->toContain('--max-height: 12rem')
+            ->and($html)->toContain('tabindex="0"');
+    });
+
+    it('escapes `minHeight()` and `maxHeight()` in disabled content styles', function (): void {
+        $minHeight = '8rem" data-audit-injected="<min>&value';
+        $maxHeight = '12rem" data-audit-injected="<max>&value';
+        $html = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                MarkdownEditor::make('content')
+                    ->disabled()
+                    ->minHeight($minHeight)
+                    ->maxHeight($maxHeight),
+            ])
+            ->getComponents()[0]
+            ->toHtml();
+        $document = new DOMDocument;
+        $document->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($document);
+
+        expect($xpath->query('//*[@data-audit-injected]')->length)->toBe(0)
+            ->and($xpath->query('//*[@style]')->item(0)->getAttribute('style'))
+            ->toBe("--min-height: {$minHeight}; --max-height: {$maxHeight};");
+    });
+
+    it('injects the implicit `$state` into CommonMark configuration for disabled content', function (): void {
+        $html = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                MarkdownEditor::make('content')
+                    ->disabled()
+                    ->commonMarkOptions(static fn (string $state): array => [
+                        'html_input' => $state === '<strong>Allowed</strong>' ? 'allow' : 'strip',
+                    ]),
+            ])
+            ->fill(['content' => '<strong>Allowed</strong>'])
+            ->getComponents()[0]
+            ->toHtml();
+
+        expect($html)->toContain('<strong>Allowed</strong>');
+    });
+
+    it('bounds block nesting when rendering disabled Markdown content', function (int $depth, ?array $options, int $expectedDepth): void {
+        $html = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                MarkdownEditor::make('content')
+                    ->disabled()
+                    ->commonMarkOptions($options),
+            ])
+            ->fill(['content' => str_repeat('> ', $depth) . '**Preserved content**'])
+            ->getComponents()[0]
+            ->toHtml();
+
+        expect(substr_count($html, '<blockquote>'))->toBe($expectedDepth)
+            ->and(substr_count($html, '&gt;'))->toBe($depth - $expectedDepth)
+            ->and($html)->toContain('<strong>Preserved content</strong>');
+    })->with([
+        'below the default' => [99, null, 99],
+        'at the default' => [100, null, 100],
+        'above the default' => [120, null, 100],
+        'unrelated options' => [120, ['html_input' => 'strip'], 100],
+        'lower override' => [120, ['max_nesting_level' => 3], 3],
+        'higher override' => [120, ['max_nesting_level' => 150], 120],
+    ]);
+
+    it('does not constrain disabled content after clearing `minHeight()` and `maxHeight()`', function (): void {
+        $html = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                MarkdownEditor::make('content')
+                    ->disabled()
+                    ->minHeight(null)
+                    ->maxHeight(null),
+            ])
+            ->getComponents()[0]
+            ->toHtml();
+
+        expect($html)->not->toContain('--min-height')
+            ->and($html)->not->toContain('--max-height')
+            ->and($html)->not->toContain('tabindex="0"');
+    });
+
     it('can render', function (): void {
         livewire(RenderMarkdownEditor::class)
             ->assertSuccessful();
@@ -643,18 +844,46 @@ describe('rendering', function (): void {
     });
 });
 
-it('can render `MarkdownEditor` in the browser', function (): void {
-    retry(10, function (): void {
+describe('browser interactions', function (): void {
+    it('can render `MarkdownEditor` in the browser', function (): void {
         $this->actingAs(User::factory()->create());
 
         visit('/markdown-editor-browser-test')
-            ->assertSee('Content')
+            ->assertAttribute(
+                '[data-testid="null-min-height-with-max-height-markdown-editor"] .CodeMirror-scroll',
+                'tabindex',
+                '0',
+            )
             ->assertNoSmoke()
             ->assertNoAccessibilityIssues();
 
         visit('/markdown-editor-browser-test')
             ->inDarkMode()
+            ->assertNoSmoke()
             ->assertNoAccessibilityIssues();
+    });
+
+    it('opens content with many image markers on one line without blocking the page', function (): void {
+        $this->actingAs(User::factory()->create());
+
+        $image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+        // Only an image on its own line is previewed. Each marker on the last line used to test the whole
+        // line against a backtracking pattern.
+        $post = Post::factory()->create([
+            'content' => "![]({$image}#preview)\n\nText ![Inline]({$image}#inline)\n\nPlease review.\n\n" . str_repeat('![][]', 1000) . str_repeat('](', 10000),
+        ]);
+
+        $startedAt = microtime(true);
+
+        visit(PostResource::getUrl('edit', ['record' => $post]))
+            ->assertSee('Please review.')
+            ->assertPresent('.CodeMirror [data-img-src$="#preview"]')
+            ->assertNotPresent('.CodeMirror [data-img-src$="#inline"]')
+            ->assertNoSmoke();
+
+        // The assertions wait for the page, so without linear matching they pass once it stops blocking, after minutes.
+        expect(microtime(true) - $startedAt)->toBeLessThan(15);
     });
 });
 

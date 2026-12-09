@@ -1,12 +1,15 @@
 <?php
 
 use Filament\Actions\AssociateAction;
+use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Select;
 use Filament\Tests\Fixtures\Models\Post;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\Fixtures\Resources\Users\Pages\EditUser;
 use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithAssociateActionRelationManager;
+use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithDisabledAssociateAnotherRelationManager;
+use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithJoinedAssociateQueryRelationManager;
 use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithModifiedAssociateQueryRelationManager;
 use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithMultipleModifiedAssociateQueryRelationManager;
 use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithPreloadedAssociateRelationManager;
@@ -15,6 +18,47 @@ use Filament\Tests\Panels\Resources\TestCase;
 use function Filament\Tests\livewire;
 
 uses(TestCase::class);
+
+it('fails when a model event vetoes association without skipping other records', function (string $event, bool $another): void {
+    $user = User::factory()->create();
+    [$vetoedPost, $allowedPost, $unselectedPost] = Post::factory()->count(3)->create(['author_id' => null])->all();
+    $statuses = collect();
+
+    Post::{$event}(static fn (Post $post): bool => ! $post->is($vetoedPost));
+
+    AssociateAction::configureUsing(
+        static fn (AssociateAction $action) => $action->after(static function (AssociateAction $action) use ($statuses): void {
+            $statuses->push($action->getStatus());
+        }),
+        during: static fn () => livewire(PostsWithPreloadedAssociateRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->callAction(TestAction::make(AssociateAction::class)->table()->arguments(['another' => $another]), [
+                'recordId' => [$vetoedPost->getKey(), $allowedPost->getKey()],
+            ])
+            ->assertHasNoFormErrors()
+            ->assertNotNotified(),
+    );
+
+    expect($allowedPost->refresh()->author_id)->toBe($user->id)
+        ->and($vetoedPost->refresh()->author_id)->toBeNull()
+        ->and($unselectedPost->refresh()->author_id)->toBeNull()
+        ->and($statuses->all())->toBe([ActionStatus::Failure]);
+})->with(['saving', 'updating'])->with([false, true]);
+
+it('preserves a custom `using()` callback without a return value when associating', function (): void {
+    $user = User::factory()->create();
+    $post = Post::factory()->create(['author_id' => null]);
+
+    AssociateAction::configureUsing(
+        static fn (AssociateAction $action) => $action->using(static function (Post $record) use ($user): void {
+            $record->update(['author_id' => $user->id]);
+        }),
+        during: static fn () => livewire(PostsWithAssociateActionRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->callAction(TestAction::make(AssociateAction::class)->table(), ['recordId' => $post->getKey()])
+            ->assertNotified(),
+    );
+
+    expect($post->refresh()->author_id)->toBe($user->id);
+});
 
 describe('associating records', function (): void {
     it('can render `AssociateAction`', function (): void {
@@ -201,7 +245,7 @@ describe('record select options', function (): void {
             ->callAction(TestAction::make(AssociateAction::class)->table(), [
                 'recordId' => $outOfScopePost->getKey(),
             ])
-            ->assertHasActionErrors(['recordId']);
+            ->assertHasFormErrors(['recordId']);
 
         expect($outOfScopePost->refresh()->author_id)->toBeNull();
     });
@@ -215,10 +259,54 @@ describe('record select options', function (): void {
             ->callAction(TestAction::make(AssociateAction::class)->table(), [
                 'recordId' => [$inScopePost->getKey(), $outOfScopePost->getKey()],
             ])
-            ->assertHasActionErrors();
+            ->assertHasFormErrors();
 
         expect($outOfScopePost->refresh()->author_id)->toBeNull();
         expect($inScopePost->refresh()->author_id)->toBeNull();
+    });
+
+    it('rejects an already-associated `recordId` when submitted directly', function (): void {
+        $user = User::factory()->create();
+        $post = Post::factory()->create(['author_id' => $user->getKey()]);
+
+        livewire(PostsWithAssociateActionRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->callAction(TestAction::make(AssociateAction::class)->table(), [
+                'recordId' => $post->getKey(),
+            ])
+            ->assertHasFormErrors(['recordId']);
+
+        expect($post->refresh()->author_id)->toBe($user->getKey());
+    });
+
+    it('rejects a multi-associate batch containing an already-associated `recordId`', function (): void {
+        $user = User::factory()->create();
+        $associatedPost = Post::factory()->create(['author_id' => $user->getKey()]);
+        $availablePost = Post::factory()->create(['author_id' => null]);
+
+        livewire(PostsWithPreloadedAssociateRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->callAction(TestAction::make(AssociateAction::class)->table(), [
+                'recordId' => [$associatedPost->getKey(), $availablePost->getKey()],
+            ])
+            ->assertHasFormErrors();
+
+        expect($associatedPost->refresh()->author_id)->toBe($user->getKey())
+            ->and($availablePost->refresh()->author_id)->toBeNull();
+    });
+
+    it('associates the submitted record when `recordSelectOptionsQuery()` joins a table with the same key name', function (): void {
+        $user = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $post = Post::factory()->create(['author_id' => $otherUser->getKey()]);
+        $otherPost = Post::factory()->create(['author_id' => $otherUser->getKey()]);
+
+        livewire(PostsWithJoinedAssociateQueryRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->callAction(TestAction::make(AssociateAction::class)->table(), [
+                'recordId' => $post->getKey(),
+            ])
+            ->assertHasNoFormErrors();
+
+        expect($post->refresh()->author_id)->toBe($user->getKey())
+            ->and($otherPost->refresh()->author_id)->toBe($otherUser->getKey());
     });
 
     it('applies `recordSelectOptionsQuery()` to search results', function (): void {
@@ -294,6 +382,20 @@ describe('option labels', function (): void {
         livewire(PostsWithModifiedAssociateQueryRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
             ->mountAction(TestAction::make(AssociateAction::class)->table())
             ->fillForm(['recordId' => $outOfScopePost->getKey()])
+            ->assertSchemaComponentExists('recordId', checkComponentUsing: function (Select $select): bool {
+                expect($select->getOptionLabel(withDefault: false))->toBeNull();
+
+                return true;
+            });
+    });
+
+    it('returns `null` from `getOptionLabel()` for a value that only matches a record\'s key in the database', function (): void {
+        $user = User::factory()->create();
+        $post = Post::factory()->create(['author_id' => null]);
+
+        livewire(PostsWithAssociateActionRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->mountAction(TestAction::make(AssociateAction::class)->table())
+            ->fillForm(['recordId' => "0{$post->getKey()}"])
             ->assertSchemaComponentExists('recordId', checkComponentUsing: function (Select $select): bool {
                 expect($select->getOptionLabel(withDefault: false))->toBeNull();
 
@@ -475,4 +577,24 @@ it('returns `Select` component from `getRecordSelect()`', function (): void {
     $select = $action->getRecordSelect();
 
     expect($select)->toBeInstanceOf(Select::class);
+});
+
+it('shows the `associateAnother` footer action by default', function (): void {
+    $user = User::factory()->create();
+
+    $component = livewire(PostsWithAssociateActionRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+        ->mountAction(TestAction::make(AssociateAction::class)->table());
+
+    expect($component->instance()->getMountedAction()->getExtraModalFooterActions())
+        ->toHaveKey('associateAnother');
+});
+
+it('hides the `associateAnother` footer action when `associateAnother()` resolves to `false` via a `Closure`', function (): void {
+    $user = User::factory()->create();
+
+    $component = livewire(PostsWithDisabledAssociateAnotherRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+        ->mountAction(TestAction::make(AssociateAction::class)->table());
+
+    expect($component->instance()->getMountedAction()->getExtraModalFooterActions())
+        ->not->toHaveKey('associateAnother');
 });

@@ -5,6 +5,7 @@ namespace Filament\Forms\Components;
 use Closure;
 use Filament\Support\Concerns\HasMediaFilter;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use League\Flysystem\UnableToCheckFileExistence;
@@ -23,7 +24,7 @@ class SpatieMediaLibraryFileUpload extends FileUpload
 
     protected string | Closure | null $conversion = null;
 
-    protected string | Closure | null $conversionsDisk = null;
+    protected string | Closure | null $conversionsDiskName = null;
 
     protected bool | Closure $hasResponsiveImages = false;
 
@@ -53,13 +54,13 @@ class SpatieMediaLibraryFileUpload extends FileUpload
     {
         parent::setUp();
 
+        $this->preventFilePathTampering(false);
+
         $this->loadStateFromRelationshipsUsing(static function (SpatieMediaLibraryFileUpload $component, HasMedia $record): void {
             /** @var Model&HasMedia $record */
-            $media = $record->load('media')->getMedia($component->getCollection() ?? 'default')
-                ->when(
-                    $component->hasMediaFilter(),
-                    fn (Collection $media) => $component->filterMedia($media)
-                )
+            $record->load('media');
+
+            $media = $component->getScopedMedia()
                 ->when(
                     ! $component->isMultiple(),
                     fn (Collection $media): Collection => $media->take(1),
@@ -81,12 +82,12 @@ class SpatieMediaLibraryFileUpload extends FileUpload
         $this->dehydrated(false);
 
         $this->getUploadedFileUsing(static function (SpatieMediaLibraryFileUpload $component, string $file): ?array {
-            if (! $component->getRecord()) {
+            /** @var ?Media $media */
+            $media = $component->getScopedMedia()->first(static fn (Media $media): bool => strtolower($media->uuid) === strtolower($file));
+
+            if (! $media) {
                 return null;
             }
-
-            /** @var ?Media $media */
-            $media = $component->getRecord()->getRelationValue('media')->firstWhere('uuid', $file);
 
             $url = null;
 
@@ -94,7 +95,7 @@ class SpatieMediaLibraryFileUpload extends FileUpload
                 $conversion = $component->getConversion();
 
                 try {
-                    $url = $media?->getTemporaryUrl(
+                    $url = $media->getTemporaryUrl(
                         now()->addMinutes(config('filament.temporary_file_url_expiry_minutes', 30))->endOfHour(),
                         (filled($conversion) && $media->hasGeneratedConversion($conversion)) ? $conversion : '',
                     );
@@ -103,21 +104,29 @@ class SpatieMediaLibraryFileUpload extends FileUpload
                 }
             }
 
-            if ($component->getConversion() && $media?->hasGeneratedConversion($component->getConversion())) {
+            if ($component->getConversion() && $media->hasGeneratedConversion($component->getConversion())) {
                 $url ??= $media->getUrl($component->getConversion());
             }
 
-            $url ??= $media?->getUrl();
+            $url ??= $media->getUrl();
 
             return [
-                'name' => $media?->getAttributeValue('name') ?? $media?->getAttributeValue('file_name'),
-                'size' => $media?->getAttributeValue('size'),
-                'type' => $media?->getAttributeValue('mime_type'),
+                'name' => $media->getAttributeValue('name') ?? $media->getAttributeValue('file_name'),
+                'size' => $media->getAttributeValue('size'),
+                'type' => $media->getAttributeValue('mime_type'),
                 'url' => Str::sanitizeUrl($url),
             ];
         });
 
         $this->saveRelationshipsUsing(static function (SpatieMediaLibraryFileUpload $component): void {
+            if ($component->isDisabled()) {
+                // A disabled field can't receive new uploads, so only files that already exist are kept.
+                $component->rawState(array_filter(
+                    Arr::wrap($component->getRawState()),
+                    static fn (mixed $file): bool => is_string($file) && filled($file),
+                ));
+            }
+
             $component->deleteAbandonedFiles();
             $component->saveUploadedFiles();
         });
@@ -144,7 +153,7 @@ class SpatieMediaLibraryFileUpload extends FileUpload
                 ->addCustomHeaders([...['ContentType' => $file->getMimeType()], ...$component->getCustomHeaders()])
                 ->usingFileName($filename)
                 ->usingName($component->getMediaName($file) ?? pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME))
-                ->storingConversionsOnDisk($component->getConversionsDisk() ?? '')
+                ->storingConversionsOnDisk($component->getConversionsDiskName() ?? '')
                 ->withCustomProperties($component->getCustomProperties($file))
                 ->withManipulations($component->getManipulations())
                 ->withResponsiveImagesIf($component->hasResponsiveImages())
@@ -155,18 +164,16 @@ class SpatieMediaLibraryFileUpload extends FileUpload
         });
 
         $this->reorderUploadedFilesUsing(static function (SpatieMediaLibraryFileUpload $component, ?Model $record, array $rawState): array {
-            $uuids = array_filter(array_keys($rawState));
+            $uuids = array_map(strtolower(...), array_filter(array_keys($rawState)));
 
-            $collectionName = $component->getCollection() ?? 'default';
-
-            $recordMediaUuids = $record?->getRelationValue('media')
-                ?->where('collection_name', $collectionName)
-                ?->pluck('uuid')
-                ?->all() ?? [];
+            $recordMediaUuids = $component->getScopedMedia()
+                ->pluck('uuid')
+                ->mapWithKeys(static fn (string $uuid): array => [strtolower($uuid) => $uuid])
+                ->all();
 
             $uuids = array_values(array_filter(
                 $uuids,
-                static fn (string $uuid): bool => in_array($uuid, $recordMediaUuids, strict: true),
+                static fn (string $uuid): bool => array_key_exists($uuid, $recordMediaUuids),
             ));
 
             if (empty($uuids)) {
@@ -176,12 +183,19 @@ class SpatieMediaLibraryFileUpload extends FileUpload
             $mediaClass = ($record && method_exists($record, 'getMediaModel')) ? $record->getMediaModel() : null;
             $mediaClass ??= config('media-library.media_model', Media::class);
 
-            $mappedIds = $mediaClass::query()->whereIn('uuid', $uuids)->pluck(app($mediaClass)->getKeyName(), 'uuid')->toArray();
+            $mappedIds = array_change_key_case($mediaClass::query()
+                ->whereIn('uuid', array_map(static fn (string $uuid): string => $recordMediaUuids[$uuid], $uuids))
+                ->pluck(app($mediaClass)->getKeyName(), 'uuid')
+                ->all());
+            $orderedIds = [];
 
-            $mediaClass::setNewOrder([
-                ...array_flip($uuids),
-                ...$mappedIds,
-            ]);
+            foreach (array_unique($uuids) as $uuid) {
+                if (array_key_exists($uuid, $mappedIds)) {
+                    $orderedIds[] = $mappedIds[$uuid];
+                }
+            }
+
+            $mediaClass::setNewOrder($orderedIds);
 
             return $rawState;
         });
@@ -203,7 +217,7 @@ class SpatieMediaLibraryFileUpload extends FileUpload
 
     public function conversionsDisk(string | Closure | null $disk): static
     {
-        $this->conversionsDisk = $disk;
+        $this->conversionsDiskName = $disk;
 
         return $this;
     }
@@ -255,16 +269,70 @@ class SpatieMediaLibraryFileUpload extends FileUpload
         return $this;
     }
 
+    /**
+     * @return array<mixed>
+     */
+    public function getValidationRules(): array
+    {
+        $rules = parent::getValidationRules();
+
+        if (blank($maxFiles = $this->getMaxFiles())) {
+            return $rules;
+        }
+
+        $rules[] = function (string $attribute, mixed $value, Closure $fail) use ($maxFiles): void {
+            if (! is_array($value)) {
+                return;
+            }
+
+            // Count the files that saving will store: every new upload, whatever its key, and
+            // the existing media that is kept, which is all of it when files cannot be deleted.
+            $keys = array_map(static fn (int | string $key): string => strtolower((string) $key), array_keys($value));
+            $keptMediaCount = $this->getScopedMedia()
+                ->filter(fn (Media $media): bool => (! $this->isDeletable()) || in_array(strtolower($media->uuid), $keys, strict: true))
+                ->count();
+            $newFilesCount = count(array_filter($value, static fn (mixed $file): bool => $file instanceof TemporaryUploadedFile));
+
+            if (($keptMediaCount + $newFilesCount) <= $maxFiles) {
+                return;
+            }
+
+            $fail(__($this->getValidationMessages()['max'] ?? 'validation.max.array', [
+                'attribute' => $this->getValidationAttribute(),
+                'max' => $maxFiles,
+            ]));
+        };
+
+        return $rules;
+    }
+
     public function deleteAbandonedFiles(): void
     {
-        /** @var Model&HasMedia $record */
+        if (! $this->isDeletable()) {
+            return;
+        }
+
+        $uuids = array_map(strtolower(...), array_keys($this->getRawState() ?? []));
+
+        $this->getScopedMedia()
+            ->reject(static fn (Media $media): bool => in_array(strtolower($media->uuid), $uuids, strict: true))
+            ->each(fn (Media $media) => $media->delete());
+    }
+
+    /**
+     * @return Collection<int, Media>
+     */
+    protected function getScopedMedia(): Collection
+    {
+        /** @var (Model&HasMedia) | null $record */
         $record = $this->getRecord();
 
-        $record
-            ->getMedia($this->getCollection() ?? 'default')
-            ->whereNotIn('uuid', array_keys($this->getRawState() ?? []))
-            ->when($this->hasMediaFilter(), fn (Collection $media): Collection => $this->filterMedia($media))
-            ->each(fn (Media $media) => $media->delete());
+        if (! $record) {
+            return collect();
+        }
+
+        return $record->getMedia($this->getCollection() ?? 'default')
+            ->when($this->hasMediaFilter(), fn (Collection $media): Collection => $this->filterMedia($media));
     }
 
     public function getDiskName(): string
@@ -319,9 +387,17 @@ class SpatieMediaLibraryFileUpload extends FileUpload
         return $this->evaluate($this->conversion);
     }
 
+    /**
+     * @deprecated Use `getConversionsDiskName()` instead.
+     */
     public function getConversionsDisk(): ?string
     {
-        return $this->evaluate($this->conversionsDisk);
+        return $this->getConversionsDiskName();
+    }
+
+    public function getConversionsDiskName(): ?string
+    {
+        return $this->evaluate($this->conversionsDiskName);
     }
 
     /**

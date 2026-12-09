@@ -7,6 +7,7 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Str;
 
 class FileUploadBrowserTest extends Page
 {
@@ -29,7 +30,18 @@ class FileUploadBrowserTest extends Page
             ->schema([
                 FileUpload::make('attachment')
                     ->label('Attachment')
-                    ->disk('public'),
+                    ->extraAttributes(['data-testid' => 'attachment-upload'])
+                    ->multiple()
+                    ->reorderable()
+                    ->fetchFileInformation(false)
+                    ->getUploadedFileUsing(static function (string $file): array {
+                        return [
+                            'name' => $file,
+                            'size' => 0,
+                            'type' => 'text/plain',
+                            'url' => "https://cdn.example.com/{$file}?signature=" . Str::random(),
+                        ];
+                    }),
             ])
             ->statePath('data');
     }

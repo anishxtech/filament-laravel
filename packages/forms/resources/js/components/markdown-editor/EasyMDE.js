@@ -4,6 +4,11 @@
  * - Removal of line 1 to 15, awaiting https://github.com/Ionaru/easy-markdown-editor/pull/263
  * - Added `moveToNextField()` and `moveToPreviousField()` functions, and changed `Tab` and `Shift-Tab` key bindings to only indent the content when there is a selection in the editor. See https://github.com/filamentphp/filament/pull/16144.
  * - Wrapped the indent/outdent operations in `toggleCodeBlock()` in `cm.operation()` so they group into a single CodeMirror undo step. See https://github.com/filamentphp/filament/pull/19890.
+ * - Changed `minHeight` and `maxHeight` to apply independently when both options are set. See https://github.com/Ionaru/easy-markdown-editor/issues/413.
+ * - Made the `CodeMirror` scroller keyboard-focusable when `maxHeight` is set so overflowing content can be scrolled with a keyboard. See https://github.com/filamentphp/filament/pull/20258.
+ * - Prevented `CodeMirror` from wrapping the ancestor form's `submit()` method, so detached editors can fully release their form listener during teardown.
+ * - Escaped image preview URLs before assigning them to the `--bg-image` CSS custom property. See https://github.com/filamentphp/filament/pull/21156.
+ * - Checked each line for an image preview once per update, in linear time, instead of matching `/^!\[.*?\]\(.*\)/` once per image marker.
  */
 
 // Some variables
@@ -441,11 +446,18 @@ function toggleFullScreen(editor) {
 
     // Remove or set maxHeight
     if (typeof editor.options.maxHeight !== 'undefined') {
+        var heightProperty = editor.hasExplicitMinHeight
+            ? 'max-height'
+            : 'height'
+
         if (cm.getOption('fullScreen')) {
-            cm.getScrollerElement().style.removeProperty('height')
-            sidebyside.style.removeProperty('height')
+            cm.getScrollerElement().style.removeProperty(heightProperty)
+            sidebyside.style.removeProperty(heightProperty)
         } else {
-            cm.getScrollerElement().style.height = editor.options.maxHeight
+            cm.getScrollerElement().style.setProperty(
+                heightProperty,
+                editor.options.maxHeight,
+            )
             editor.setPreviewMaxHeight()
         }
     }
@@ -1924,6 +1936,8 @@ function EasyMDE(options) {
     // Handle options parameter
     options = options || {}
 
+    this.hasExplicitMinHeight = Boolean(options.minHeight)
+
     // Used later to refer to it"s parent
     options.parent = this
 
@@ -2049,8 +2063,12 @@ function EasyMDE(options) {
 
     options.direction = options.direction || 'ltr'
 
-    if (typeof options.maxHeight !== 'undefined') {
-        // Min and max height are equal if maxHeight is set
+    if (
+        typeof options.maxHeight !== 'undefined' &&
+        !this.hasExplicitMinHeight
+    ) {
+        // Preserve the fixed-height behavior introduced in
+        // https://github.com/Ionaru/easy-markdown-editor/pull/222
         options.minHeight = options.maxHeight
     } else {
         options.minHeight = options.minHeight || '300px'
@@ -2516,12 +2534,19 @@ EasyMDE.prototype.render = function (el) {
                 : true,
         autoRefresh:
             options.autoRefresh != undefined ? options.autoRefresh : false,
+        leaveSubmitMethodAlone: true,
     })
 
-    this.codemirror.getScrollerElement().style.minHeight = options.minHeight
+    var scrollerElement = this.codemirror.getScrollerElement()
+
+    scrollerElement.style.minHeight = options.minHeight
 
     if (typeof options.maxHeight !== 'undefined') {
-        this.codemirror.getScrollerElement().style.height = options.maxHeight
+        scrollerElement.setAttribute('tabindex', '0')
+        scrollerElement.style.setProperty(
+            this.hasExplicitMinHeight ? 'max-height' : 'height',
+            options.maxHeight,
+        )
     }
 
     if (options.forceSync === true) {
@@ -2580,14 +2605,14 @@ EasyMDE.prototype.render = function (el) {
 
     function assignImageBlockAttributes(parentEl, img) {
         parentEl.setAttribute('data-img-src', img.url)
-        parentEl.setAttribute(
-            'style',
-            '--bg-image:url(' +
-                img.url +
-                ');--width:' +
-                img.naturalWidth +
-                'px;--height:' +
-                calcHeight(img.naturalWidth, img.naturalHeight),
+        parentEl.style.setProperty(
+            '--bg-image',
+            'url(' + CSS.escape(img.url) + ')',
+        )
+        parentEl.style.setProperty('--width', img.naturalWidth + 'px')
+        parentEl.style.setProperty(
+            '--height',
+            calcHeight(img.naturalWidth, img.naturalHeight),
         )
         _vm.codemirror.setSize()
     }
@@ -2597,16 +2622,34 @@ EasyMDE.prototype.render = function (el) {
             return
         }
 
+        var handledLines = new Set()
+
         easyMDEContainer
             .querySelectorAll('.cm-image-marker')
             .forEach(function (e) {
                 var parentEl = e.parentElement
-                if (!parentEl.innerText.match(/^!\[.*?\]\(.*\)/g)) {
+                // Markers on the same line share their parent, so each line is only checked once.
+                if (handledLines.has(parentEl)) {
+                    return
+                }
+                handledLines.add(parentEl)
+
+                var lineText = parentEl.innerText
+                // Matches the same lines as `/^!\[.*?\]\(.*\)/` without backtracking: the line starts with
+                // `![`, followed by `](`, then by `)`, all before the first line break, as `.` does not match line terminators.
+                var firstLineText = lineText.split(/[\n\r\u2028\u2029]/, 1)[0]
+                var urlStart = firstLineText.startsWith('![')
+                    ? firstLineText.indexOf('](', 2)
+                    : -1
+                if (
+                    urlStart === -1 ||
+                    firstLineText.indexOf(')', urlStart + 2) === -1
+                ) {
                     // if img pasted on the same line with other text, don't preview, preview only images on separate line
                     return
                 }
                 if (!parentEl.hasAttribute('data-img-src')) {
-                    var srcAttr = parentEl.innerText.match('\\((.*)\\)') // might require better parsing according to markdown spec
+                    var srcAttr = lineText.match('\\((.*)\\)') // might require better parsing according to markdown spec
                     if (!window.EMDEimagesCache) {
                         window.EMDEimagesCache = {}
                     }
@@ -3004,18 +3047,22 @@ EasyMDE.prototype.setPreviewMaxHeight = function () {
     var cm = this.codemirror
     var wrapper = cm.getWrapperElement()
     var preview = wrapper.nextSibling
+    var wrapperStyle = window.getComputedStyle(wrapper)
 
-    // Calc preview max height
-    var paddingTop = parseInt(window.getComputedStyle(wrapper).paddingTop)
-    var borderTopWidth = parseInt(
-        window.getComputedStyle(wrapper).borderTopWidth,
+    preview.style.setProperty(
+        this.hasExplicitMinHeight ? 'max-height' : 'height',
+        'calc(' +
+            this.options.maxHeight +
+            ' + ' +
+            wrapperStyle.paddingTop +
+            ' + ' +
+            wrapperStyle.paddingBottom +
+            ' + ' +
+            wrapperStyle.borderTopWidth +
+            ' + ' +
+            wrapperStyle.borderBottomWidth +
+            ')',
     )
-    var optionsMaxHeight = parseInt(this.options.maxHeight)
-    var wrapperMaxHeight =
-        optionsMaxHeight + paddingTop * 2 + borderTopWidth * 2
-    var previewMaxHeight = wrapperMaxHeight.toString() + 'px'
-
-    preview.style.height = previewMaxHeight
 }
 
 EasyMDE.prototype.createSideBySide = function () {

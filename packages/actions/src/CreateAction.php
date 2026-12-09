@@ -222,6 +222,33 @@ class CreateAction extends Action
 
     public function getRelationship(): Relation | Builder | null
     {
-        return $this->evaluate($this->getRelationshipUsing) ?? $this->getTable()?->getRelationship() ?? $this->getHasActionsLivewire()?->getDefaultActionRelationship($this);
+        $relationship = $this->evaluate($this->getRelationshipUsing);
+
+        if ($relationship) {
+            return $relationship;
+        }
+
+        $relationship = $this->getTable()?->getRelationship() ?? $this->getHasActionsLivewire()?->getDefaultActionRelationship($this);
+
+        if (! $relationship) {
+            return null;
+        }
+
+        $model = $this->getCustomModel();
+
+        // A relationship that is not passed to the action directly is only used to create records of its own model.
+        if (filled($model) && (! is_a($model, $relationship->getModel()::class, allow_string: true))) {
+            return null;
+        }
+
+        return $relationship;
+    }
+
+    public function getSchema(Schema $schema): ?Schema
+    {
+        $model = $this->getModel();
+
+        // Prevent inherited or supplied records from receiving relationship changes before the new record exists.
+        return parent::getSchema($schema->model($model))?->model($model);
     }
 }

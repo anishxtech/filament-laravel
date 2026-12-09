@@ -48,6 +48,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     protected function casts(): array
     {
         return [
+            'team_id' => 'integer',
             'json' => 'array',
             'email_verified_at' => 'datetime',
         ];
@@ -55,7 +56,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     public function canAccessPanel(Panel $panel): bool
     {
-        return in_array($panel->getId(), ['admin', 'slugs', 'app-authentication', 'email-authentication', 'required-multi-factor-authentication']);
+        return in_array($panel->getId(), ['admin', 'slugs', 'spa', 'app-authentication', 'email-authentication', 'required-multi-factor-authentication']);
     }
 
     public function posts(): HasMany
@@ -66,6 +67,16 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     public function publishedPost(): HasOne
     {
         return $this->hasOne(Post::class, 'author_id')->where('is_published', true);
+    }
+
+    public function latestPost(): HasOne
+    {
+        return $this->hasOne(Post::class, 'author_id')->latestOfMany();
+    }
+
+    public function publishedPosts(): HasMany
+    {
+        return $this->hasMany(Post::class, 'author_id')->where('is_published', true);
     }
 
     protected static function newFactory()
@@ -88,9 +99,26 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         return $this->belongsTo(Team::class);
     }
 
+    public function companyTeam(): BelongsTo
+    {
+        return $this->belongsTo(Team::class, 'team_id')
+            ->whereIn('teams.company_id', $this->team()->select('company_id'));
+    }
+
     public function teams(): BelongsToMany
     {
         return $this->belongsToMany(Team::class);
+    }
+
+    public function companyTeams(): BelongsToMany
+    {
+        return $this->belongsToMany(Team::class)
+            ->whereIn('teams.company_id', $this->team()->select('company_id'));
+    }
+
+    public function ownedTeams(): BelongsToMany
+    {
+        return $this->belongsToMany(Team::class)->wherePivot('role', 'owner');
     }
 
     public function profile(): HasOne

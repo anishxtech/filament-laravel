@@ -2,6 +2,7 @@
 
 namespace Filament\Forms\Components\MorphToSelect;
 
+use BackedEnum;
 use Closure;
 use Filament\Forms\Components\Select;
 use Illuminate\Database\Connection;
@@ -10,9 +11,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use LogicException;
 
-use function Filament\Support\generate_search_column_expression;
-use function Filament\Support\generate_search_term_expression;
+use function Filament\Support\apply_search_constraint;
+use function Filament\Support\generate_search_pattern;
 use function Filament\Support\get_model_label;
+use function Filament\Support\get_query_orders;
 
 class Type
 {
@@ -82,16 +84,18 @@ class Type
 
             $isFirst = true;
 
-            $search = generate_search_term_expression($search, $isForcedCaseInsensitive, $databaseConnection);
+            $searchPattern = generate_search_pattern($search, hasLeadingWildcard: true, hasTrailingWildcard: true, databaseConnection: $databaseConnection);
 
-            $query->where(function (Builder $query) use ($isFirst, $isForcedCaseInsensitive, $databaseConnection, $search): Builder {
+            $query->where(function (Builder $query) use ($isFirst, $isForcedCaseInsensitive, $searchPattern): Builder {
                 foreach ($this->getSearchColumns() as $searchColumn) {
                     $whereClause = $isFirst ? 'where' : 'orWhere';
 
-                    $query->{$whereClause}(
-                        generate_search_column_expression($searchColumn, $isForcedCaseInsensitive, $databaseConnection),
-                        'like',
-                        "%{$search}%",
+                    apply_search_constraint(
+                        $query,
+                        $searchColumn,
+                        $searchPattern,
+                        ($whereClause === 'where') ? 'and' : 'or',
+                        isSearchForcedCaseInsensitive: $isForcedCaseInsensitive,
                     );
 
                     $isFirst = false;
@@ -109,6 +113,7 @@ class Type
             }
 
             $keyName = $query->getModel()->getKeyName();
+            $qualifiedKeyName = $query->getModel()->getQualifiedKeyName();
 
             if ($this->hasOptionLabelFromRecordUsingCallback()) {
                 return $query
@@ -121,12 +126,18 @@ class Type
 
             $titleAttribute = $this->getTitleAttribute();
 
-            if (empty($query->getQuery()->orders)) {
-                $query->orderBy($titleAttribute);
+            // Qualify the column names so they are not ambiguous when the query has been
+            // modified to include a join (for example, through `modifyOptionsQueryUsing()`).
+            $qualifiedTitleAttribute = str_contains($titleAttribute, '->')
+                ? $titleAttribute
+                : $query->qualifyColumn($titleAttribute);
+
+            if (blank(get_query_orders($query))) {
+                $query->orderBy($qualifiedTitleAttribute);
             }
 
             return $query
-                ->pluck($titleAttribute, $keyName)
+                ->pluck($qualifiedTitleAttribute, $qualifiedKeyName)
                 ->toArray();
         });
 
@@ -152,6 +163,7 @@ class Type
             }
 
             $keyName = $query->getModel()->getKeyName();
+            $qualifiedKeyName = $query->getModel()->getQualifiedKeyName();
 
             if ($this->hasOptionLabelFromRecordUsingCallback()) {
                 return $query
@@ -164,19 +176,27 @@ class Type
 
             $titleAttribute = $this->getTitleAttribute();
 
-            if (empty($query->getQuery()->orders)) {
-                $query->orderBy($titleAttribute);
+            // Qualify the column names so they are not ambiguous when the query has been
+            // modified to include a join (for example, through `modifyOptionsQueryUsing()`).
+            $qualifiedTitleAttribute = str_contains($titleAttribute, '->')
+                ? $titleAttribute
+                : $query->qualifyColumn($titleAttribute);
+
+            if (blank(get_query_orders($query))) {
+                $query->orderBy($qualifiedTitleAttribute);
             }
 
             return $query
-                ->pluck($titleAttribute, $keyName)
+                ->pluck($qualifiedTitleAttribute, $qualifiedKeyName)
                 ->toArray();
         });
 
         $this->getOptionLabelUsing(function (Select $component, $value) {
             $query = $this->getModel()::query();
 
-            $query->where($query->getModel()->getKeyName(), $value);
+            // Qualify the key name so it is not ambiguous when the query has been modified to
+            // include a join (for example, through `modifyOptionsQueryUsing()`).
+            $query->where($query->getModel()->getQualifiedKeyName(), $value);
 
             if ($this->modifyOptionsQueryUsing) {
                 $query = $component->evaluate($this->modifyOptionsQueryUsing, [
@@ -185,8 +205,9 @@ class Type
             }
 
             $record = $query->first();
+            $relatedKey = $record?->getKey();
 
-            if (! $record) {
+            if ((! $record) || ((string) (($relatedKey instanceof BackedEnum) ? $relatedKey->value : $relatedKey) !== (string) $value)) {
                 return null;
             }
 

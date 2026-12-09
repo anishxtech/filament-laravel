@@ -3,20 +3,26 @@
 namespace Filament\Tables\Concerns;
 
 use Closure;
+use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Support\Services\RelationshipJoiner;
+use Filament\Support\Services\RelationshipOrderer;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use stdClass;
+
+use function Filament\Support\is_database_driver_supported;
 
 trait CanSummarizeRecords
 {
     /**
      * @param  Model | array<string, mixed> | null  $lastRecord
      */
+    #[Unexposed]
     public function shouldRenderTrailingGroupedTableSummary(Model | array | null $lastRecord): bool
     {
         if ($lastRecord === null) {
@@ -66,11 +72,13 @@ trait CanSummarizeRecords
         return $group->getStringKey($nextPageFirstRecord) !== $group->getStringKey($lastRecord);
     }
 
+    #[Unexposed]
     public function getAllTableSummaryQuery(): ?Builder
     {
         return $this->getFilteredTableQuery();
     }
 
+    #[Unexposed]
     public function getPageTableSummaryQuery(): ?Builder
     {
         return $this->getFilteredSortedTableQuery()?->forPage(
@@ -82,9 +90,10 @@ trait CanSummarizeRecords
     /**
      * @return array<string, mixed>
      */
+    #[Unexposed]
     public function getTableSummarySelectedState(?Builder $query = null, ?Closure $modifyQueryUsing = null): array
     {
-        if (! $query) {
+        if ((! $query) || (! is_database_driver_supported($query->getConnection()))) {
             return [];
         }
 
@@ -107,7 +116,7 @@ trait CanSummarizeRecords
         }
 
         foreach ($this->getTable()->getVisibleColumns() as $column) {
-            $summarizers = $column->getSummarizers($query);
+            $summarizers = $column->getVisibleSummarizers($query);
 
             if (! count($summarizers)) {
                 continue;
@@ -126,7 +135,7 @@ trait CanSummarizeRecords
                 ? (string) str($columnName)->after('pivot.')->prepend('pivot_')
                 : 'pivot_' . $columnName;
             $isPivotColumn = $hasPivotColumns && collect($query->getQuery()->getColumns())
-                ->contains(fn (string $col): bool => str($col)->endsWith(" as {$pivotAlias}"));
+                ->contains(fn (string $column): bool => str($column)->endsWith(" as {$pivotAlias}"));
 
             // Use the pivot alias if this is a pivot column, otherwise qualify with the model's table
             $qualifiedAttribute = $isPivotColumn
@@ -134,7 +143,7 @@ trait CanSummarizeRecords
                 : $query->getModel()->qualifyColumn($columnName);
 
             foreach ($summarizers as $summarizer) {
-                if ($summarizer->hasQueryModification()) {
+                if ($summarizer->hasQueryModificationCallback()) {
                     continue;
                 }
 
@@ -152,14 +161,52 @@ trait CanSummarizeRecords
             return [];
         }
 
-        $queryToJoin = $query->clone();
+        $queryToJoin = $query->getModel()->newQuery();
         $joins = [];
+
+        $grouping = $modifyQueryUsing ? $this->getTableGrouping() : null;
+        $groupingRelationshipName = $grouping?->getRelationshipName();
+        $groupingKeyColumn = null;
+
+        // The group key is selected with the same relationship sub-query that the groups are ordered by,
+        // since a join would not apply the relationship's constraints or the related model's global scopes.
+        if (filled($groupingRelationshipName) && (! $grouping->hasGroupQueryUsingCallback())) {
+            try {
+                $groupingKeyQuery = app(RelationshipOrderer::class)->buildSubquery(
+                    $query,
+                    $groupingRelationshipName,
+                    $grouping->getRelationshipAttribute(),
+                );
+            } catch (InvalidArgumentException) {
+                // Relationships that return many records cannot be selected as one value, so they are joined instead.
+                $groupingKeyQuery = null;
+            }
+
+            if ($groupingKeyQuery) {
+                $groupingKeyColumn = 'filament_grouping_key';
+
+                $query = $query->clone();
+
+                // `addSelect()` would otherwise select only the columns of the query's own table.
+                $query->getQuery()->columns ??= ['*'];
+
+                $query->addSelect([$groupingKeyColumn => $groupingKeyQuery]);
+            }
+        }
 
         $query = $query->getModel()->resolveConnection($query->getModel()->getConnectionName())
             ->table($query->toBase(), $query->getModel()->getTable());
 
         if ($modifyQueryUsing) {
             $query = $modifyQueryUsing($query) ?? $query;
+        }
+
+        if (filled($groupingKeyColumn) && filled($query->groups)) {
+            $query->groups = [
+                $grouping->isDate()
+                    ? new Expression("date({$groupingKeyColumn})")
+                    : $groupingKeyColumn,
+            ];
         }
 
         $group = $query->groups[0] ?? null;
@@ -174,7 +221,7 @@ trait CanSummarizeRecords
 
             $selects[] = "{$group} as \"{$groupSelectAlias}\"";
 
-            if (filled($groupingRelationshipName = $this->getTableGrouping()?->getRelationshipName())) {
+            if (blank($groupingKeyColumn) && filled($groupingRelationshipName = $this->getTableGrouping()?->getRelationshipName())) {
                 $joins = app(RelationshipJoiner::class)->getLeftJoinsForRelationship(
                     query: $queryToJoin,
                     relationship: $groupingRelationshipName,
@@ -182,10 +229,10 @@ trait CanSummarizeRecords
             }
         }
 
-        $query->joins = [
-            ...($query->joins ?? []),
-            ...$joins,
-        ];
+        foreach ($joins as $join) {
+            $query->joins[] = $join;
+            $query->addBinding($join->getBindings(), 'join');
+        }
 
         return $query
             ->selectRaw(implode(', ', $selects))

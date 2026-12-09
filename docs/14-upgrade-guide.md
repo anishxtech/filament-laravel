@@ -1,14 +1,9 @@
 ---
 title: Upgrade guide
 ---
-import Aside from "@components/Aside.astro"
-import Checkbox from "@components/Checkbox.astro"
-import Checkboxes from "@components/Checkboxes.astro"
-import Disclosure from "@components/Disclosure.astro"
 
-<Aside variant="info">
-    If you see anything missing from this guide, please don’t hesitate to [make a pull request](https://github.com/filamentphp/filament/edit/4.x/docs/14-upgrade-guide.md) to our repository! Any help is appreciated!
-</Aside>
+> [!NOTE]
+> If you see anything missing from this guide, please don’t hesitate to [make a pull request](https://github.com/filamentphp/filament/edit/4.x/docs/14-upgrade-guide.md) to our repository! Any help is appreciated!
 
 ## New requirements
 
@@ -19,13 +14,11 @@ import Disclosure from "@components/Disclosure.astro"
 
 ## Running the automated upgrade script
 
-<Aside variant="info">
-    The upgrade script is not a replacement for the upgrade guide. It handles many small changes that aren’t mentioned in the upgrade guide, but it doesn’t handle all breaking changes. You should still read the [manual upgrade steps](#breaking-changes-that-must-be-handled-manually) to see what changes you need to make to your code.
-</Aside>
+> [!NOTE]
+> The upgrade script is not a replacement for the upgrade guide. It handles many small changes that aren’t mentioned in the upgrade guide, but it doesn’t handle all breaking changes. You should still read the [manual upgrade steps](#breaking-changes-that-must-be-handled-manually) to see what changes you need to make to your code.
 
-<Aside variant="info">
-    Some plugins you're using may not be available in v4 just yet. You could temporarily remove them from your `composer.json` file until they've been upgraded, replace them with similar plugins that are v4-compatible, wait for the plugins to be upgraded before upgrading your app, or even write PRs to help the authors upgrade them.
-</Aside>
+> [!NOTE]
+> Some plugins you're using may not be available in v4 just yet. You could temporarily remove them from your `composer.json` file until they've been upgraded, replace them with similar plugins that are v4-compatible, wait for the plugins to be upgraded before upgrading your app, or even write PRs to help the authors upgrade them.
 
 The first step to upgrade your Filament app is to run the automated upgrade script. This script will automatically upgrade your application to the latest version of Filament and make changes to your code, which handles most breaking changes:
 
@@ -39,23 +32,21 @@ composer require filament/filament:"^4.0" -W --no-update
 composer update
 ```
 
-<Aside variant="warning">
-    When using Windows PowerShell to install Filament, you may need to run the command below, since it ignores `^` characters in version constraints:
+> [!WARNING]
+> When using Windows PowerShell to install Filament, you may need to run the command below, since it ignores `^` characters in version constraints:
+>
+> ```bash
+> composer require filament/upgrade:"~4.0" -W --dev
+>
+> vendor/bin/filament-v4
+>
+> # Run the commands output by the upgrade script, they are unique to your app
+> composer require filament/filament:"~4.0" -W --no-update
+> composer update
+> ```
 
-    ```bash
-    composer require filament/upgrade:"~4.0" -W --dev
-
-    vendor/bin/filament-v4
-
-    # Run the commands output by the upgrade script, they are unique to your app
-    composer require filament/filament:"~4.0" -W --no-update
-    composer update
-    ```
-</Aside>
-
-<Aside variant="warning">
-    If installing the upgrade script fails, make sure that your PHPStan version is at least v2, or your Larastan version is at least v3. The script uses Rector v2, which requires PHPStan v2 or higher.
-</Aside>
+> [!WARNING]
+> If installing the upgrade script fails, make sure that your PHPStan version is at least v2, or your Larastan version is at least v3. The script uses Rector v2, which requires PHPStan v2 or higher.
 
 Make sure to carefully follow the instructions, and review the changes made by the script. You may need to make some manual changes to your code afterwards, but the script should handle most of the repetitive work for you.
 
@@ -71,9 +62,8 @@ The `--dry-run` option will show you what the command would do without actually 
 php artisan filament:upgrade-directory-structure-to-v4
 ```
 
-<Aside variant="warning">
-    This directory upgrade script is not able to perfectly update any references to classes in the same namespace that were present in resource and cluster files, and those references will need to be updated manually after the script has run. You should use tools like [PHPStan](https://phpstan.org) to identify references to classes that are broken after the upgrade.
-</Aside>
+> [!WARNING]
+> This directory upgrade script is not able to perfectly update any references to classes in the same namespace that were present in resource and cluster files, and those references will need to be updated manually after the script has run. You should use tools like [PHPStan](https://phpstan.org) to identify references to classes that are broken after the upgrade.
 
 You can now `composer remove filament/upgrade --dev` as you don't need it anymore.
 
@@ -123,23 +113,22 @@ return [
 ]
 ```
 
-<Aside variant="tip">
-    The `filament/upgrade` package includes a command to help you move panel resources and clusters to the new directory structure, which is the default in v4:
-
-    ```bash
-    php artisan filament:upgrade-directory-structure-to-v4 --dry-run
-    ```
-
-    The `--dry-run` option will show you what the command would do without actually making any changes. If you are happy with the changes, you can run the command without the `--dry-run` option to apply the changes:
-
-    ```bash
-    php artisan filament:upgrade-directory-structure-to-v4
-    ```
-
-    This directory upgrade script is not able to perfectly update any references to classes in the same namespace that were present in resource and cluster files, and those references will need to be updated manually after the script has run. You should use tools like [PHPStan](https://phpstan.org) to identify references to classes that are broken after the upgrade.
-
-    Once you have run the command, you do not need to keep the `FileGenerationFlag::PANEL_CLUSTER_CLASSES_OUTSIDE_DIRECTORIES` or `FileGenerationFlag::PANEL_RESOURCE_CLASSES_OUTSIDE_DIRECTORIES` flags in your configuration file, as the new directory structure is now the default. You can remove them from the `file_generation.flags` array.
-</Aside>
+> [!TIP]
+> The `filament/upgrade` package includes a command to help you move panel resources and clusters to the new directory structure, which is the default in v4:
+>
+> ```bash
+> php artisan filament:upgrade-directory-structure-to-v4 --dry-run
+> ```
+>
+> The `--dry-run` option will show you what the command would do without actually making any changes. If you are happy with the changes, you can run the command without the `--dry-run` option to apply the changes:
+>
+> ```bash
+> php artisan filament:upgrade-directory-structure-to-v4
+> ```
+>
+> This directory upgrade script is not able to perfectly update any references to classes in the same namespace that were present in resource and cluster files, and those references will need to be updated manually after the script has run. You should use tools like [PHPStan](https://phpstan.org) to identify references to classes that are broken after the upgrade.
+>
+> Once you have run the command, you do not need to keep the `FileGenerationFlag::PANEL_CLUSTER_CLASSES_OUTSIDE_DIRECTORIES` or `FileGenerationFlag::PANEL_RESOURCE_CLASSES_OUTSIDE_DIRECTORIES` flags in your configuration file, as the new directory structure is now the default. You can remove them from the `file_generation.flags` array.
 
 ## Breaking changes that must be handled manually
 
@@ -148,11 +137,11 @@ return [
 To begin, filter the upgrade guide for your specific needs by selecting only the packages that you use in your project:
 
 <Checkboxes>
-    <Checkbox value="panels" model="packages">
+    <Checkbox value="panels">
         Panels
     </Checkbox>
 
-    <Checkbox value="forms" model="packages">
+    <Checkbox value="forms">
         Forms
 
         <span slot="description">
@@ -160,7 +149,7 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
         </span>
     </Checkbox>
 
-    <Checkbox value="infolists" model="packages">
+    <Checkbox value="infolists">
         Infolists
 
         <span slot="description">
@@ -168,7 +157,7 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
         </span>
     </Checkbox>
 
-    <Checkbox value="tables" model="packages">
+    <Checkbox value="tables">
         Tables
 
         <span slot="description">
@@ -176,7 +165,7 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
         </span>
     </Checkbox>
 
-    <Checkbox value="actions" model="packages">
+    <Checkbox value="actions">
         Actions
 
         <span slot="description">
@@ -184,7 +173,7 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
         </span>
     </Checkbox>
 
-    <Checkbox value="notifications" model="packages">
+    <Checkbox value="notifications">
         Notifications
 
         <span slot="description">
@@ -192,7 +181,7 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
         </span>
     </Checkbox>
 
-    <Checkbox value="widgets" model="packages">
+    <Checkbox value="widgets">
         Widgets
 
         <span slot="description">
@@ -200,11 +189,11 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
         </span>
     </Checkbox>
 
-    <Checkbox value="support" model="packages">
+    <Checkbox value="support">
         Blade UI components
     </Checkbox>
 
-    <Checkbox value="spatie-translatable-plugin" model="packages">
+    <Checkbox value="spatie-translatable-plugin">
         Spatie Translatable Plugin
     </Checkbox>
 </Checkboxes>
@@ -212,32 +201,36 @@ To begin, filter the upgrade guide for your specific needs by selecting only the
 ### High-impact changes
 
 <Disclosure open x-show="packages.includes('forms') || packages.includes('infolists') || packages.includes('tables')">
-<span slot="summary">File visibility is now private by default for non-local disks</span>
+<span slot="summary">File visibility is now private by default, except for the public disk</span>
 
-In addition to the [default disk being changed to `local`](#publishing-the-configuration-file), the file visibility settings for non-local disks (such as `s3`, but not `public` or `local`) across various components have been changed to `private` instead of `public` by default. This means that files aren't publicly accessible by default, and you need to generate a temporary signed URL to access them. This change affects the following components:
+In addition to the [default disk being changed to `local`](#publishing-the-configuration-file), the file visibility settings for disks such as `local` and `s3` across various components have been changed to `private` instead of `public` by default. Only a disk named `public` defaults to `public` visibility. Filament will generate temporary signed URLs to access private files if the disk supports them. This change affects the following components:
 
 - `FileUpload` form field, including `SpatieMediaLibraryFileUpload`
 - `ImageColumn` table column, including `SpatieMediaLibraryImageColumn`
 - `ImageEntry` infolist entry, including `SpatieMediaLibraryImageEntry`
 
-<Aside variant="tip">
-    If you use a non-local disk such as `s3`, you can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+> [!NOTE]
+> Laravel 11 introduced a new "Local Temporary URLs" feature. Users who created their project before this feature was added may have to [update their `config/filesystems.php` file to enable it](https://laravel.com/docs/filesystem#enabling-local-temporary-urls).
 
-    ```php
-    use Filament\Forms\Components\FileUpload;
-    use Filament\Infolists\Components\ImageEntry;
-    use Filament\Tables\Columns\ImageColumn;
-    
-    FileUpload::configureUsing(fn (FileUpload $fileUpload) => $fileUpload
-        ->visibility('public'));
-    
-    ImageColumn::configureUsing(fn (ImageColumn $imageColumn) => $imageColumn
-        ->visibility('public'));
-    
-    ImageEntry::configureUsing(fn (ImageEntry $imageEntry) => $imageEntry
-        ->visibility('public'));
-    ```
-</Aside>
+> [!TIP]
+> To preserve the v3 behavior of storing files on the `public` disk, update the [configuration file](#publishing-the-configuration-file). Setting `visibility('public')` does not change the disk or make private local files publicly accessible.
+>
+> If your files are stored on a publicly accessible disk such as `s3`, you can preserve the old default visibility across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Forms\Components\FileUpload;
+> use Filament\Infolists\Components\ImageEntry;
+> use Filament\Tables\Columns\ImageColumn;
+>
+> FileUpload::configureUsing(fn (FileUpload $fileUpload) => $fileUpload
+>     ->visibility('public'));
+>
+> ImageColumn::configureUsing(fn (ImageColumn $imageColumn) => $imageColumn
+>     ->visibility('public'));
+>
+> ImageEntry::configureUsing(fn (ImageEntry $imageEntry) => $imageEntry
+>     ->visibility('public'));
+> ```
 </Disclosure>
 
 <Disclosure open x-show="packages.includes('panels')">
@@ -291,9 +284,8 @@ Run `php artisan make:filament-theme` and follow the [theming documentation](sty
 @source '../../../../resources/views/livewire/**/*'; /* Add your own paths */
 ```
 
-<Aside variant="tip">
-    This change only affects you if you were relying on Filament's compiled styles to include Tailwind classes that you used in your own code. If you already have a custom theme, you likely won't notice any difference.
-</Aside>
+> [!TIP]
+> This change only affects you if you were relying on Filament's compiled styles to include Tailwind classes that you used in your own code. If you already have a custom theme, you likely won't notice any difference.
 </Disclosure>
 
 <Disclosure open x-show="packages.includes('tables')">
@@ -311,16 +303,15 @@ public function table(Table $table): Table
 }
 ```
 
-<Aside variant="tip">
-    You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
-
-    ```php
-    use Filament\Tables\Table;
-
-    Table::configureUsing(fn (Table $table) => $table
-        ->deferFilters(false));
-    ```
-</Aside>
+> [!TIP]
+> You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Tables\Table;
+>
+> Table::configureUsing(fn (Table $table) => $table
+>     ->deferFilters(false));
+> ```
 </Disclosure>
 
 <Disclosure open x-show="packages.includes('forms') || packages.includes('infolists')">
@@ -345,24 +336,23 @@ Section::make()
     ->columnSpanFull()
 ```
 
-<Aside variant="tip">
-    You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
-
-    ```php
-    use Filament\Schemas\Components\Fieldset;
-    use Filament\Schemas\Components\Grid;
-    use Filament\Schemas\Components\Section;
-
-    Fieldset::configureUsing(fn (Fieldset $fieldset) => $fieldset
-        ->columnSpanFull());
-
-    Grid::configureUsing(fn (Grid $grid) => $grid
-        ->columnSpanFull());
-
-    Section::configureUsing(fn (Section $section) => $section
-        ->columnSpanFull());
-    ```
-</Aside>
+> [!TIP]
+> You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Schemas\Components\Fieldset;
+> use Filament\Schemas\Components\Grid;
+> use Filament\Schemas\Components\Section;
+>
+> Fieldset::configureUsing(fn (Fieldset $fieldset) => $fieldset
+>     ->columnSpanFull());
+>
+> Grid::configureUsing(fn (Grid $grid) => $grid
+>     ->columnSpanFull());
+>
+> Section::configureUsing(fn (Section $section) => $section
+>     ->columnSpanFull());
+> ```
 </Disclosure>
 
 <Disclosure open x-show="packages.includes('forms')">
@@ -374,16 +364,15 @@ In v4, the `unique()` method's `ignoreRecord` parameter defaults to `true`.
 
 If you were previously using `unique()` validation rule without the `ignoreRecord` or `ignorable` parameters, you should use `ignoreRecord: false` to disable the new behavior.
 
-<Aside variant="tip">
-    You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
-
-    ```php
-    use Filament\Forms\Components\Field;
-
-    Field::configureUsing(fn (Field $field) => $field
-        ->uniqueValidationIgnoresRecordByDefault(false));
-    ```
-</Aside>
+> [!TIP]
+> You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Forms\Components\Field;
+>
+> Field::configureUsing(fn (Field $field) => $field
+>     ->uniqueValidationIgnoresRecordByDefault(false));
+> ```
 </Disclosure>
 
 <Disclosure open x-show="packages.includes('tables')">
@@ -403,16 +392,15 @@ public function table(Table $table): Table
 
 Be aware when using `all` as it will cause performance issues when dealing with a large number of records.
 
-<Aside variant="tip">
-    You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
-
-    ```php
-    use Filament\Tables\Table;
-
-    Table::configureUsing(fn (Table $table) => $table
-        ->paginationPageOptions([5, 10, 25, 50, 'all']));
-    ```
-</Aside>
+> [!TIP]
+> You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Tables\Table;
+>
+> Table::configureUsing(fn (Table $table) => $table
+>     ->paginationPageOptions([5, 10, 25, 50, 'all']));
+> ```
 </Disclosure>
 
 <Disclosure open x-show="packages.includes('spatie-translatable-plugin')">
@@ -528,7 +516,7 @@ To find out if you’re using this parameter in your code, try searching for `'a
 
 When using tenancy in v3, Filament only scoped resource queries to the current tenant: to render the resource table, resolve URL parameters, and fetch global search results. There were many situations where other queries in the panel weren’t scoped by default, and the developer had to manually scope them. While this was a documented feature, it created a lot of additional work for developers.
 
-In v4, Filament automatically scopes all queries in a panel to the current tenant, and automatically associates new records with the current tenant using model events. This means that you no longer need to manually scope queries or associate new Eloquent records in most cases. There are still some important points to consider, so the [documentation](users/tenancy#tenancy-security) has been updated to reflect this.
+In v4, Filament automatically scopes Eloquent queries for tenant-aware resource models registered in the panel once the current tenant has been identified. It also associates newly created records for those models with the current tenant using model events. Queries for other models still require your own tenant scoping. There are also some important limitations, so the [documentation](users/tenancy#tenancy-security) has been updated to explain them.
 </Disclosure>
 
 <Disclosure x-show="packages.includes('forms')">
@@ -540,16 +528,15 @@ In v4, the `inline()` method now only puts the radio buttons inline with each ot
 
 If you were previously using `inline()->inlineLabel(false)` to achieve the v4 behavior, you can now simply use `inline()`.
 
-<Aside variant="tip">
-    You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
-
-    ```php
-    use Filament\Forms\Components\Radio;
-    
-    Radio::configureUsing(fn (Radio $radio) => $radio
-        ->inlineLabel(fn (): bool => $radio->isInline()));
-    ```
-</Aside>
+> [!TIP]
+> You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Forms\Components\Radio;
+>
+> Radio::configureUsing(fn (Radio $radio) => $radio
+>     ->inlineLabel(fn (): bool => $radio->isInline()));
+> ```
 </Disclosure>
 
 <Disclosure x-show="packages.includes('actions')">
@@ -565,9 +552,11 @@ This behavior can be customized in the [importer](actions/import#customizing-the
 ### Low-impact changes
 
 <Disclosure x-show="packages.includes('tables') || packages.includes('infolists')">
-<span slot="summary">The `isSeparate` parameter of `ImageColumn::limitedRemainingText()` and `ImageEntry::limitedRemainingText()` has been removed</span>
+<span slot="summary">Remaining image counts follow the stack layout</span>
 
-Previously, users were able to display the number of limited images separately to an image stack using the `isSeparate` parameter. Now the parameter has been removed, and if a stack exists, the text will always be stacked on top and not separate. If the images aren’t stacked, the text will be separate.
+Previously, users were able to display the number of limited images separately to an image stack using the `isSeparate` parameter. In the built-in `ImageColumn` and `ImageEntry` renderers, the text is now stacked on top when the images are stacked, and separate otherwise.
+
+The `isSeparate` parameter has been removed from `ImageColumn::limitedRemainingText()`. `ImageEntry::limitedRemainingText()` retains the parameter, along with `limitedRemainingTextSeparate()` and `isLimitedRemainingTextSeparate()`, for custom views. The built-in `ImageEntry` renderer does not use this setting.
 </Disclosure>
 
 <Disclosure x-show="packages.includes('forms')">
@@ -727,16 +716,15 @@ public function table(Table $table): Table
 }
 ```
 
-<Aside variant="tip">
-    You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
-
-    ```php
-    use Filament\Tables\Table;
-
-    Table::configureUsing(fn (Table $table) => $table
-        ->defaultKeySort(false));
-    ```
-</Aside>
+> [!TIP]
+> You can preserve the old default behavior across your entire app by adding the following code in the `boot()` method of a service provider like `AppServiceProvider`:
+>
+> ```php
+> use Filament\Tables\Table;
+>
+> Table::configureUsing(fn (Table $table) => $table
+>     ->defaultKeySort(false));
+> ```
 </Disclosure>
 
 <Disclosure x-show="packages.includes('panels')">
@@ -744,7 +732,9 @@ public function table(Table $table): Table
 
 Although these methods, such as `canCreate()`, `canViewAny()` and `canDelete()` weren't documented, if you're overriding those to provide custom authorization logic in v3, you should be aware that they aren't always called in v4. The authorization logic has been improved to properly support [policy response objects](https://laravel.com/docs/authorization#policy-responses), and these methods were too simple as they are just able to return booleans.
 
-If you can make the authorization customization inside the policy of the model instead, you should do that. If you need to customize the authorization logic in the resource or relation manager class, you should override the `get*AuthorizationResponse()` methods instead, such as `getCreateAuthorizationResponse()`, `getViewAnyAuthorizationResponse()` and `getDeleteAuthorizationResponse()`. These methods are called when the authorization logic is executed, and they return a [policy response object](https://laravel.com/docs/authorization#policy-responses). If you remove the override for the `can*()` methods, the `get*AuthorizationResponse()` methods will be used to determine the authorization response boolean, so you don't have to maintain the logic twice.
+If you can make the authorization customization inside the policy of the model instead, you should do that. If you need to customize the authorization logic in the resource or relation manager class, you should override the `get*AuthorizationResponse()` methods instead, such as `getCreateAuthorizationResponse()`, `getEditAuthorizationResponse()` and `getDeleteAuthorizationResponse()`. These methods are called when the authorization logic is executed, and they return a [policy response object](https://laravel.com/docs/authorization#policy-responses). If you remove the override for the `can*()` methods, the `get*AuthorizationResponse()` methods will be used to determine the authorization response boolean, so you don't have to maintain the logic twice.
+
+On a `RelationManager` or `ManageRelatedRecords` class, `getViewAnyAuthorizationResponse()` does not control access to the relation manager or page. Override the static `canViewForRecord()` method on the relation manager, or the static `canAccess()` method on the page, instead. The associate, attach, detach and dissociate actions don't check a model policy by default, so their methods, such as `getAttachAuthorizationResponse()` and `getDetachAuthorizationResponse()`, are only used when you override them.
 </Disclosure>
 
 <Disclosure>

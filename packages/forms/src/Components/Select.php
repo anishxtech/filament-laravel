@@ -8,7 +8,6 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\View\FormsIconAlias;
 use Filament\Schemas\Components\Component;
-use Filament\Schemas\Components\Contracts\HasAffixActions;
 use Filament\Schemas\Components\StateCasts\BooleanStateCast;
 use Filament\Schemas\Components\StateCasts\Contracts\StateCast;
 use Filament\Schemas\Components\StateCasts\EnumArrayStateCast;
@@ -16,11 +15,14 @@ use Filament\Schemas\Components\StateCasts\EnumStateCast;
 use Filament\Schemas\Components\StateCasts\OptionsArrayStateCast;
 use Filament\Schemas\Components\StateCasts\OptionStateCast;
 use Filament\Schemas\Schema;
-use Filament\Support\Components\Attributes\ExposedLivewireMethod;
+use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Components\Contracts\HasEmbeddedView;
 use Filament\Support\Concerns\HasExtraAlpineAttributes;
+use Filament\Support\Facades\FilamentAsset;
 use Filament\Support\Facades\FilamentIcon;
 use Filament\Support\Icons\Heroicon;
 use Filament\Support\Services\RelationshipJoiner;
+use Filament\Support\View\ComponentAttributeBag as FilamentComponentAttributeBag;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Connection;
@@ -35,15 +37,19 @@ use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\HasOneOrManyThrough;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
 use LogicException;
 use Znck\Eloquent\Relations\BelongsToThrough;
 
-use function Filament\Support\generate_search_column_expression;
-use function Filament\Support\generate_search_term_expression;
+use function Filament\Support\apply_search_constraint;
+use function Filament\Support\generate_search_pattern;
+use function Filament\Support\get_query_orders;
+use function Filament\Support\is_database_driver_supported;
+use function Livewire\store;
 
-class Select extends Field implements Contracts\CanDisableOptions, Contracts\HasNestedRecursiveValidationRules, HasAffixActions
+class Select extends Field implements Contracts\CanDisableOptions, Contracts\HasAffixes, Contracts\HasNestedRecursiveValidationRules, HasEmbeddedView
 {
     use Concerns\CanAllowHtml;
     use Concerns\CanBeNative;
@@ -52,21 +58,19 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     use Concerns\CanDisableOptions;
     use Concerns\CanDisableOptionsWhenSelectedInSiblingRepeaterItems;
     use Concerns\CanFixIndistinctState;
-    use Concerns\CanLimitItemsLength;
+    use Concerns\CanLimitItemsCount;
     use Concerns\CanSelectPlaceholder;
     use Concerns\HasAffixes;
     use Concerns\HasExtraInputAttributes;
     use Concerns\HasLoadingMessage;
+    use Concerns\HasLoadingPlaceholder;
     use Concerns\HasNestedRecursiveValidationRules;
     use Concerns\HasOptions;
     use Concerns\HasPivotData;
     use Concerns\HasPlaceholder;
     use HasExtraAlpineAttributes;
 
-    /**
-     * @var view-string
-     */
-    protected string $view = 'filament-forms::components.select';
+    protected ?string $publishedViewOverrideCheckPath = 'filament-forms::components.select';
 
     /**
      * @var array<Component | Action | ActionGroup> | Closure | null
@@ -95,6 +99,17 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     protected ?Closure $modifyEditOptionActionUsing = null;
 
     protected ?Model $cachedSelectedRecord = null;
+
+    protected bool $hasCachedMissingSelectedRecord = false;
+
+    /**
+     * @var array<array{name: mixed, context: mixed, arguments: mixed}> | null
+     */
+    protected ?array $cachedSelectedRecordMountedActionState = null;
+
+    protected mixed $cachedSelectedRecordState = null;
+
+    protected ?string $cachedSelectedRecordStatePath = null;
 
     protected bool | Closure $isMultiple = false;
 
@@ -127,12 +142,11 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
     protected bool $shouldIgnoreRelationshipRecord = false;
 
-    protected ?Collection $cachedRelationshipRecords = null;
+    protected bool $shouldUseLoadedRelationshipForSelectedRecords = true;
 
-    /**
-     * @var array<string | int, string> | null
-     */
-    protected ?array $cachedRelationshipOptions = null;
+    protected bool $isResolvingKeyForSelectedRecord = false;
+
+    protected bool $isResolvingRelationshipForStateCasts = false;
 
     protected int | Closure $optionsLimit = 50;
 
@@ -147,6 +161,8 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->prohibited(static fn (Select $component): bool => filled($component->getRawState()) && blank($component->getState()));
 
         $this->transformOptionsForJsUsing(static function (Select $component, array $options): array {
             return collect($options)
@@ -258,6 +274,8 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                     'form' => $schema,
                     'schema' => $schema,
                 ]);
+
+                store($component->getLivewire())->unset('rememberedSelectRelationshipOptions');
 
                 $state = $component->isMultiple()
                     ? [
@@ -414,6 +432,8 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                     'schema' => $schema,
                 ]);
 
+                store($component->getLivewire())->unset('rememberedSelectRelationshipOptions');
+
                 $component->refreshSelectedOptionLabel();
             })
             ->color('gray')
@@ -559,13 +579,21 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         return $this->evaluate($this->position);
     }
 
-    #[ExposedLivewireMethod]
+    #[Exposed]
     #[Renderless]
     public function getOptionLabel(bool $withDefault = true): ?string
     {
+        return $this->resolveOptionLabel($withDefault);
+    }
+
+    /**
+     * @param  array<string | array<string>> | null  $options
+     */
+    protected function resolveOptionLabel(bool $withDefault = true, ?array $options = null): ?string
+    {
         if (! $this->getOptionLabelUsing) {
             $state = $this->getState();
-            $options = $this->getOptions();
+            $options ??= $this->getOptions();
 
             if ($state instanceof BackedEnum) {
                 $state = $state->value;
@@ -610,13 +638,14 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     }
 
     /**
+     * @param  array<string | array<string>> | null  $options
      * @return array<string>
      */
-    public function getOptionLabels(bool $withDefaults = true): array
+    public function getOptionLabels(bool $withDefaults = true, ?array $options = null): array
     {
         if (! $this->getOptionLabelsUsing) {
             $state = $this->getState();
-            $options = $this->getOptions();
+            $options ??= $this->getOptions();
 
             $labels = [];
 
@@ -720,7 +749,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     /**
      * @return array<array{'label': string, 'value': string}>
      */
-    #[ExposedLivewireMethod]
+    #[Exposed]
     #[Renderless]
     public function getSearchResultsForJs(string $search): array
     {
@@ -730,7 +759,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     /**
      * @return array<array{'label': string, 'value': string}>
      */
-    #[ExposedLivewireMethod]
+    #[Exposed]
     #[Renderless]
     public function getOptionsForJs(): array
     {
@@ -740,11 +769,11 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     /**
      * @return array<array{'label': string, 'value': string}>
      */
-    #[ExposedLivewireMethod]
+    #[Exposed]
     #[Renderless]
     public function getOptionLabelsForJs(): array
     {
-        return $this->transformOptionsForJs($this->getOptionLabels());
+        return $this->transformOptionsForJs($this->getOptionLabels(withDefaults: false));
     }
 
     /**
@@ -784,8 +813,6 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         $this->relationshipTitleAttribute = $titleAttribute;
         $this->modifyRelationshipQueryUsing = $modifyQueryUsing;
         $this->shouldIgnoreRelationshipRecord = $ignoreRecord;
-        $this->cachedRelationshipRecords = null;
-        $this->cachedRelationshipOptions = null;
 
         $this->getSearchResultsUsing(static function (Select $component, ?string $search): array {
             return $component->getSearchResultsFromRelationship($search);
@@ -824,6 +851,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
             if (
                 (! $modifyQueryUsing) &&
+                $component->shouldUseLoadedRelationshipForSelectedRecords &&
                 ($relationship instanceof BelongsTo)
             ) {
                 $record = $component->getRecord();
@@ -833,21 +861,24 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                     $record->relationLoaded($component->getRelationshipName())
                 ) {
                     $relatedRecord = $record->getRelationValue($component->getRelationshipName());
+                    $relatedKey = $relatedRecord?->getAttribute($relationship->getOwnerKeyName());
 
                     if (
                         ($relatedRecord instanceof Model) &&
-                        ((string) $relatedRecord->getAttribute($relationship->getOwnerKeyName()) === (string) $state)
+                        ((string) (($relatedKey instanceof BackedEnum) ? $relatedKey->value : $relatedKey) === (string) $state)
                     ) {
                         return $relatedRecord;
                     }
                 }
             }
 
-            $relationship = Relation::noConstraints(fn () => $component->getRelationship());
+            $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $component->getRelationship());
 
             $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
-            $relationshipQuery->where($component->getQualifiedRelatedKeyNameForRelationship($relationship), $state);
+            $qualifiedRelatedKeyName = $component->getQualifiedRelatedKeyNameForRelationship($relationship);
+
+            $relationshipQuery->where($qualifiedRelatedKeyName, $state);
 
             if ($modifyQueryUsing) {
                 $relationshipQuery = $component->evaluate($modifyQueryUsing, [
@@ -856,7 +887,14 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                 ]) ?? $relationshipQuery;
             }
 
-            return $relationshipQuery->first();
+            $record = $relationshipQuery->first();
+            $relatedKey = $record?->getAttribute(Str::afterLast($qualifiedRelatedKeyName, '.'));
+
+            if ((! $record) || ((string) (($relatedKey instanceof BackedEnum) ? $relatedKey->value : $relatedKey) !== (string) $state)) {
+                return null;
+            }
+
+            return $record;
         });
 
         $this->getOptionLabelsUsing(static function (Select $component, array $values) use ($modifyQueryUsing): array {
@@ -866,6 +904,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
             if (
                 (! $modifyQueryUsing) &&
+                $component->shouldUseLoadedRelationshipForSelectedRecords &&
                 ($record instanceof Model) &&
                 $record->relationLoaded($relationshipName) &&
                 (
@@ -913,7 +952,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                 }
             }
 
-            $relationship = Relation::noConstraints(fn () => $component->getRelationship());
+            $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $component->getRelationship());
 
             $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
@@ -984,7 +1023,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
      */
     public function getSearchResultsFromRelationship(?string $search): array
     {
-        $relationship = Relation::noConstraints(fn () => $this->getRelationship());
+        $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $this->getRelationship());
 
         $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
@@ -1001,7 +1040,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
         $this->applySearchConstraint(
             $relationshipQuery,
-            generate_search_term_expression($search, $this->isSearchForcedCaseInsensitive(), $relationshipQuery->getConnection()),
+            $search,
         );
 
         $baseRelationshipQuery = $relationshipQuery->getQuery();
@@ -1025,7 +1064,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
         $relationshipTitleAttribute = $this->getRelationshipTitleAttribute();
 
-        if (empty($relationshipQuery->getQuery()->orders)) {
+        if (blank(get_query_orders($relationshipQuery))) {
             $relationshipOrderByAttribute = $relationshipTitleAttribute;
 
             if (str_contains($relationshipOrderByAttribute, ' as ')) {
@@ -1057,23 +1096,11 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             return null;
         }
 
-        $relationship = Relation::noConstraints(fn () => $this->getRelationship());
+        $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $this->getRelationship());
 
         $qualifiedRelatedKeyName = $this->getQualifiedRelatedKeyNameForRelationship($relationship);
 
         if ($this->hasOptionLabelFromRecordUsingCallback()) {
-            if (
-                (! $this->modifyRelationshipQueryUsing) &&
-                (! $this->shouldIgnoreRelationshipRecord) &&
-                ($this->cachedRelationshipRecords !== null)
-            ) {
-                return $this->cachedRelationshipRecords
-                    ->mapWithKeys(fn (Model $record) => [
-                        $record->{Str::afterLast($qualifiedRelatedKeyName, '.')} => $this->getOptionLabelFromRecord($record),
-                    ])
-                    ->toArray();
-            }
-
             $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
             if ($this->shouldIgnoreRelationshipRecord && ($record = $this->getRecord())) {
@@ -1095,25 +1122,17 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                 $relationshipQuery->limit($this->getOptionsLimit());
             }
 
-            $records = $relationshipQuery->get();
-
-            if ((! $this->modifyRelationshipQueryUsing) && (! $this->shouldIgnoreRelationshipRecord)) {
-                $this->cachedRelationshipRecords = $records;
-            }
+            $records = $this->rememberRelationshipOptionsQueryResults(
+                $relationshipQuery,
+                columns: [],
+                getResults: fn (): Collection => $relationshipQuery->get(),
+            );
 
             return $records
                 ->mapWithKeys(fn (Model $record) => [
                     $record->{Str::afterLast($qualifiedRelatedKeyName, '.')} => $this->getOptionLabelFromRecord($record),
                 ])
                 ->toArray();
-        }
-
-        if (
-            (! $this->modifyRelationshipQueryUsing) &&
-            (! $this->shouldIgnoreRelationshipRecord) &&
-            ($this->cachedRelationshipOptions !== null)
-        ) {
-            return $this->cachedRelationshipOptions;
         }
 
         $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
@@ -1139,7 +1158,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
         $relationshipTitleAttribute = $this->getRelationshipTitleAttribute();
 
-        if (empty($relationshipQuery->getQuery()->orders)) {
+        if (blank(get_query_orders($relationshipQuery))) {
             $relationshipOrderByAttribute = $relationshipTitleAttribute;
 
             if (str_contains($relationshipOrderByAttribute, ' as ')) {
@@ -1157,15 +1176,46 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             $relationshipTitleAttribute = $relationshipQuery->qualifyColumn($relationshipTitleAttribute);
         }
 
-        $options = $relationshipQuery
-            ->pluck($relationshipTitleAttribute, $qualifiedRelatedKeyName)
-            ->toArray();
+        return $this->rememberRelationshipOptionsQueryResults(
+            $relationshipQuery,
+            columns: [$relationshipTitleAttribute, $qualifiedRelatedKeyName],
+            getResults: fn (): array => $relationshipQuery
+                ->pluck($relationshipTitleAttribute, $qualifiedRelatedKeyName)
+                ->toArray(),
+        );
+    }
 
-        if ((! $this->modifyRelationshipQueryUsing) && (! $this->shouldIgnoreRelationshipRecord)) {
-            $this->cachedRelationshipOptions = $options;
+    /**
+     * Copies of the field, such as in repeater items, list the options of the same relationship, so the results
+     * are remembered on the Livewire component. A relationship may scope its query by each copy's record, so they
+     * are remembered separately for each distinct query.
+     *
+     * @template TResults
+     *
+     * @param  array<mixed>  $columns
+     * @param  Closure(): TResults  $getResults
+     * @return TResults
+     */
+    protected function rememberRelationshipOptionsQueryResults(Builder $query, array $columns, Closure $getResults): mixed
+    {
+        // A `modifyQueryUsing()` function or an ignored record can vary for each repeater item, so their options are not remembered.
+        // Other drivers may not support compiling the query to SQL for the cache key.
+        if ($this->modifyRelationshipQueryUsing || $this->shouldIgnoreRelationshipRecord || (! is_database_driver_supported($query->getConnection()))) {
+            return $getResults();
         }
 
-        return $options;
+        $baseQuery = $query->toBase();
+        $key = serialize([$query->getModel()::class, $baseQuery->toSql(), $baseQuery->getBindings(), array_keys($query->getEagerLoads()), $columns]);
+
+        $rememberedResults = store($this->getLivewire())->get('rememberedSelectRelationshipOptions', []);
+
+        if (! array_key_exists($key, $rememberedResults)) {
+            $rememberedResults[$key] = $getResults();
+
+            store($this->getLivewire())->set('rememberedSelectRelationshipOptions', $rememberedResults);
+        }
+
+        return $rememberedResults[$key];
     }
 
     public function fillStateFromRelationship(): void
@@ -1246,12 +1296,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             ($relationship instanceof BelongsToMany) ||
             ($relationship instanceof HasOneOrManyThrough)
         ) {
-            if ($this->modifyRelationshipQueryUsing) {
-                $this->evaluate($this->modifyRelationshipQueryUsing, [
-                    'query' => $relationship->getQuery(),
-                    'search' => null,
-                ]);
-            }
+            $this->modifyRelationshipQuery($relationship->getQuery());
 
             /** @var Collection $relatedRecords */
             $relatedRecords = $relationship->getResults();
@@ -1287,6 +1332,10 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         }
 
         if ($relationship instanceof HasMany) {
+            $relationship->getQuery()->getQuery()->columns ??= [$relationship->getRelated()->qualifyColumn('*')];
+
+            $this->modifyRelationshipQuery($relationship->getQuery());
+
             /** @var Collection $relatedRecords */
             $relatedRecords = $relationship->getResults();
 
@@ -1300,6 +1349,10 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         }
 
         if ($relationship instanceof HasOne) {
+            $relationship->getQuery()->getQuery()->columns ??= [$relationship->getRelated()->qualifyColumn('*')];
+
+            $this->modifyRelationshipQuery($relationship->getQuery());
+
             $relatedModel = $relationship->getResults();
 
             $this->state(
@@ -1321,6 +1374,18 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         );
     }
 
+    protected function modifyRelationshipQuery(Builder $query): void
+    {
+        if (! $this->modifyRelationshipQueryUsing) {
+            return;
+        }
+
+        app(RelationshipJoiner::class)->scopeQueryToModifiedQuery($query, $this->evaluate($this->modifyRelationshipQueryUsing, [
+            'query' => $query,
+            'search' => null,
+        ]));
+    }
+
     public function saveStateToRelationship(): void
     {
         $relationship = $this->getRelationship();
@@ -1331,34 +1396,22 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         if (($relationship instanceof HasOne) || ($relationship instanceof HasMany)) {
             $query = $relationship->getQuery();
 
-            if ($this->modifyRelationshipQueryUsing) {
-                $this->evaluate($this->modifyRelationshipQueryUsing, [
-                    'query' => $query,
-                    'search' => null,
-                ]);
-            }
+            $this->modifyRelationshipQuery($query);
 
             $query->update([
                 $relationship->getForeignKeyName() => null,
             ]);
 
             if (! empty($state)) {
-                $relationship::noConstraints(function () use ($record, $state): void {
-                    $relationship = $this->getRelationship();
+                $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $this->getRelationship());
 
-                    $query = $relationship->getQuery()->whereIn($relationship->getLocalKeyName(), Arr::wrap($state));
+                $query = $relationship->getQuery()->whereIn($relationship->getLocalKeyName(), Arr::wrap($state));
 
-                    if ($this->modifyRelationshipQueryUsing) {
-                        $this->evaluate($this->modifyRelationshipQueryUsing, [
-                            'query' => $query,
-                            'search' => null,
-                        ]);
-                    }
+                $this->modifyRelationshipQuery($query);
 
-                    $query->update([
-                        $relationship->getForeignKeyName() => $record->getAttribute($relationship->getLocalKeyName()),
-                    ]);
-                });
+                $query->update([
+                    $relationship->getForeignKeyName() => $record->getAttribute($relationship->getLocalKeyName()),
+                ]);
             }
 
             $record->unsetRelation($relationshipName);
@@ -1391,12 +1444,7 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             return;
         }
 
-        if ($this->modifyRelationshipQueryUsing) {
-            $this->evaluate($this->modifyRelationshipQueryUsing, [
-                'query' => $relationship->getQuery(),
-                'search' => null,
-            ]);
-        }
+        $this->modifyRelationshipQuery($relationship->getQuery());
 
         /** @var Collection $relatedRecords */
         $relatedRecords = $relationship->getResults();
@@ -1437,17 +1485,20 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
         $databaseConnection = $query->getConnection();
 
         $isForcedCaseInsensitive = $this->isSearchForcedCaseInsensitive();
+        $searchPattern = generate_search_pattern($search, hasLeadingWildcard: true, hasTrailingWildcard: true, databaseConnection: $databaseConnection);
 
-        $query->where(function (Builder $query) use ($databaseConnection, $isForcedCaseInsensitive, $search): Builder {
+        $query->where(function (Builder $query) use ($isForcedCaseInsensitive, $searchPattern): Builder {
             $isFirst = true;
 
             foreach ($this->getSearchColumns() ?? [] as $searchColumn) {
                 $whereClause = $isFirst ? 'where' : 'orWhere';
 
-                $query->{$whereClause}(
-                    generate_search_column_expression($searchColumn, $isForcedCaseInsensitive, $databaseConnection),
-                    'like',
-                    "%{$search}%",
+                apply_search_constraint(
+                    $query,
+                    $searchColumn,
+                    $searchPattern,
+                    ($whereClause === 'where') ? 'and' : 'or',
+                    isSearchForcedCaseInsensitive: $isForcedCaseInsensitive,
                 );
 
                 $isFirst = false;
@@ -1548,15 +1599,94 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
 
     public function getSelectedRecord(): ?Model
     {
-        if ($this->cachedSelectedRecord) {
+        if ($this->shouldRefreshSelectedRecordForMountedAction()) {
+            $this->refreshSelectedRecord();
+        }
+
+        $state = $this->getState();
+        $statePath = $this->getStatePath();
+
+        if (
+            ($this->cachedSelectedRecord || $this->hasCachedMissingSelectedRecord) &&
+            ($this->cachedSelectedRecordState === $state) &&
+            ($this->cachedSelectedRecordStatePath === $statePath)
+        ) {
             return $this->cachedSelectedRecord;
         }
 
-        if (blank($this->getState())) {
-            return null;
+        if (blank($state)) {
+            $this->hasCachedMissingSelectedRecord = false;
+
+            return $this->cachedSelectedRecord = null;
         }
 
-        return $this->cachedSelectedRecord = $this->evaluate($this->getSelectedRecordUsing);
+        $this->cachedSelectedRecord = $this->evaluate($this->getSelectedRecordUsing);
+        $this->cachedSelectedRecordState = $state;
+        $this->cachedSelectedRecordStatePath = $statePath;
+        $this->hasCachedMissingSelectedRecord = false;
+
+        return $this->cachedSelectedRecord;
+    }
+
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
+    protected function shouldRefreshSelectedRecordForMountedAction(): bool
+    {
+        if ($this->isResolvingKeyForSelectedRecord) {
+            return false;
+        }
+
+        $mountedActions = data_get($this->getLivewire(), 'mountedActions');
+
+        if ((! is_array($mountedActions)) || ($mountedActions === [])) {
+            $this->cachedSelectedRecordMountedActionState = null;
+
+            return false;
+        }
+
+        $mountedActionState = [];
+        $hasActionForComponent = false;
+
+        $this->isResolvingKeyForSelectedRecord = true;
+
+        try {
+            $componentKey = $this->getKey();
+        } finally {
+            $this->isResolvingKeyForSelectedRecord = false;
+        }
+
+        foreach ($mountedActions as $mountedAction) {
+            if (! is_array($mountedAction)) {
+                continue;
+            }
+
+            $schemaComponentKey = $mountedAction['context']['schemaComponent'] ?? null;
+
+            $mountedActionState[] = [
+                'name' => $mountedAction['name'] ?? null,
+                'context' => $mountedAction['context'] ?? null,
+                'arguments' => $mountedAction['arguments'] ?? null,
+            ];
+
+            if ($schemaComponentKey === $componentKey) {
+                $hasActionForComponent = true;
+            }
+        }
+
+        if (! $hasActionForComponent) {
+            $this->cachedSelectedRecordMountedActionState = null;
+
+            return false;
+        }
+
+        if ($this->cachedSelectedRecordMountedActionState === $mountedActionState) {
+            return false;
+        }
+
+        $this->cachedSelectedRecordMountedActionState = $mountedActionState;
+
+        return true;
     }
 
     public function hasRelationship(): bool
@@ -1720,11 +1850,24 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             return parent::getDefaultStateCasts();
         }
 
-        if ($this->isMultiple()) {
-            return [app(OptionsArrayStateCast::class)];
+        $shouldCastToInteger = true;
+
+        // Relationship name callbacks may read this field's state, so nested reads use the default cast.
+        if (! $this->isResolvingRelationshipForStateCasts) {
+            $this->isResolvingRelationshipForStateCasts = true;
+
+            try {
+                $shouldCastToInteger = (! $this->hasRelationship()) || ($this->getRelationship()->getRelated()->getKeyType() !== 'string');
+            } finally {
+                $this->isResolvingRelationshipForStateCasts = false;
+            }
         }
 
-        return [app(OptionStateCast::class, ['isNullable' => true])];
+        if ($this->isMultiple()) {
+            return [app(OptionsArrayStateCast::class, ['shouldCastToInteger' => $shouldCastToInteger])];
+        }
+
+        return [app(OptionStateCast::class, ['isNullable' => true, 'shouldCastToInteger' => $shouldCastToInteger])];
     }
 
     /**
@@ -1749,7 +1892,14 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
                 return null;
             }
 
-            $optionLabels = $this->getOptionLabels(withDefaults: false);
+            $shouldUseLoadedRelationshipForSelectedRecords = $this->shouldUseLoadedRelationshipForSelectedRecords;
+            $this->shouldUseLoadedRelationshipForSelectedRecords = false;
+
+            try {
+                $optionLabels = $this->getOptionLabels(withDefaults: false);
+            } finally {
+                $this->shouldUseLoadedRelationshipForSelectedRecords = $shouldUseLoadedRelationshipForSelectedRecords;
+            }
 
             if (count($state) > count($optionLabels)) {
                 return [];
@@ -1785,6 +1935,8 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             return null;
         }
 
+        $this->refreshSelectedRecord();
+
         $optionLabel = $this->getOptionLabel(withDefault: false);
 
         if (blank($optionLabel)) {
@@ -1795,11 +1947,37 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
             $state = $state->value;
         }
 
+        // Options are rendered with their array key, so the same key is checked here.
+        if (is_string($state) || is_bool($state)) {
+            $state = array_key_first([$state => null]);
+        }
+
         if ($this->hasDisabledOptions() && $this->isOptionDisabled($state, $optionLabel)) {
             return [];
         }
 
         return null;
+    }
+
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
+    protected function refreshSelectedRecord(): void
+    {
+        $this->cachedSelectedRecord = null;
+        $this->cachedSelectedRecordState = null;
+        $this->cachedSelectedRecordStatePath = null;
+        $this->hasCachedMissingSelectedRecord = false;
+
+        $shouldUseLoadedRelationshipForSelectedRecords = $this->shouldUseLoadedRelationshipForSelectedRecords;
+        $this->shouldUseLoadedRelationshipForSelectedRecords = false;
+
+        try {
+            $selectedRecord = $this->getSelectedRecord();
+            $this->hasCachedMissingSelectedRecord = ($selectedRecord === null);
+        } finally {
+            $this->shouldUseLoadedRelationshipForSelectedRecords = $shouldUseLoadedRelationshipForSelectedRecords;
+        }
     }
 
     public function hasInValidationOnMultipleValues(): bool
@@ -1810,5 +1988,233 @@ class Select extends Field implements Contracts\CanDisableOptions, Contracts\Has
     public function hasNullableBooleanState(): bool
     {
         return true;
+    }
+
+    public function getRequiredDescription(): ?string
+    {
+        if ((! $this->isRequired()) || $this->isDisabled() || ($this->isNative() && (! $this->isSearchable()) && (! $this->isMultiple()) && (! $this->isHtmlAllowed()))) {
+            return null;
+        }
+
+        return __('filament-forms::components.select.required_description');
+    }
+
+    public function shouldRenderRequiredMarkDescription(): bool
+    {
+        return parent::shouldRenderRequiredMarkDescription()
+            && (! ($this->isRequired() && (! $this->isDisabled())));
+    }
+
+    public function toEmbeddedHtml(): string
+    {
+        $extraInputAttributeBag = $this->getExtraInputAttributeBag();
+        $canSelectPlaceholder = $this->canSelectPlaceholder();
+        $isAutofocused = $this->isAutofocused();
+        $isDisabled = $this->isDisabled();
+        $isMultiple = $this->isMultiple();
+        $isReorderable = $this->isReorderable();
+        $isSearchable = $this->isSearchable();
+        $hasInitialNoOptionsMessage = $this->hasInitialNoOptionsMessage();
+        $canOptionLabelsWrap = $this->canOptionLabelsWrap();
+        $isRequired = $this->isRequired();
+        $isHtmlAllowed = $this->isHtmlAllowed();
+        $isNative = (! ($isSearchable || $isMultiple || $isHtmlAllowed) && $this->isNative());
+        $isPrefixInline = $this->isPrefixInline();
+        $isSuffixInline = $this->isSuffixInline();
+        $key = $this->getKey();
+        $id = $this->getId();
+        $prefixActions = $this->getPrefixActions();
+        $prefixIcon = $this->getPrefixIcon();
+        $prefixIconColor = $this->getPrefixIconColor();
+        $prefixLabel = $this->getPrefixLabel();
+        $suffixActions = $this->getSuffixActions();
+        $suffixIcon = $this->getSuffixIcon();
+        $suffixIconColor = $this->getSuffixIconColor();
+        $suffixLabel = $this->getSuffixLabel();
+        $statePath = $this->getStatePath();
+        $state = $this->getRawState();
+        $livewireKey = $this->getLivewireKey();
+        $hasDynamicOptions = $this->hasDynamicOptions();
+
+        // Filter visible prefix/suffix actions
+        $prefixActions = array_filter(
+            $prefixActions,
+            static fn (Action $action): bool => $action->isVisible(),
+        );
+        $suffixActions = array_filter(
+            $suffixActions,
+            static fn (Action $action): bool => $action->isVisible(),
+        );
+
+        $hasPrefix = count($prefixActions) || $prefixIcon || filled($prefixLabel);
+
+        $wrapperAttributes = $this->getExtraAttributeBag()
+            ->merge([
+                'x-on:focus-input.stop' => $isNative
+                    ? "\$el.querySelector('select')?.focus()"
+                    : "\$el.querySelector('.fi-select-input-btn')?.focus()",
+            ], escape: false)
+            ->class([
+                'fi-fo-select',
+                'fi-fo-select-has-inline-prefix' => $isPrefixInline && $hasPrefix,
+                'fi-fo-select-native' => $isNative,
+            ]);
+
+        ob_start(); ?>
+
+
+                <?php if ($isNative) { ?>
+                    <?php $options = $this->getOptions(); ?>
+
+                    <select
+                        <?= $extraInputAttributeBag
+                            ->merge([
+                                ...$this->getAccessibilityAttributes(),
+                                'autofocus' => $isAutofocused,
+                                'disabled' => $isDisabled,
+                                'id' => $id,
+                                'required' => $isRequired && (! $isDisabled),
+                                'wire:key' => $hasDynamicOptions ? ($livewireKey . '.' . substr(md5(serialize($options)), 0, 64)) : null,
+                                $this->applyStateBindingModifiers('wire:model') => $statePath,
+                            ], escape: false)
+                            ->class([
+                                'fi-select-input',
+                                'fi-select-input-has-inline-prefix' => $isPrefixInline && $hasPrefix,
+                            ])
+                            ->toHtml() ?>
+                    >
+                        <?php if ($canSelectPlaceholder) { ?>
+                            <option value="">
+                                <?= e($this->getPlaceholder()) ?>
+                            </option>
+                        <?php } ?>
+
+                        <?php foreach ($options as $value => $label) { ?>
+                            <?php if (is_array($label)) { ?>
+                                <optgroup label="<?= e($value) ?>">
+                                    <?php foreach ($label as $groupedValue => $groupedLabel) { ?>
+                                        <option
+                                            <?php if ($this->isOptionDisabled($groupedValue, $groupedLabel)) { ?> disabled <?php } ?>
+                                            value="<?= e($groupedValue) ?>"
+                                        >
+                                            <?= e($groupedLabel) ?>
+                                        </option>
+                                    <?php } ?>
+                                </optgroup>
+                            <?php } else { ?>
+                                <option
+                                    <?php if ($this->isOptionDisabled($value, $label)) { ?> disabled <?php } ?>
+                                    value="<?= e($value) ?>"
+                                >
+                                    <?= e($label) ?>
+                                </option>
+                            <?php } ?>
+                        <?php } ?>
+                    </select>
+                <?php } else { ?>
+                    <?php
+                    // Dynamic options are fetched with `getOptionsForJs()` each time the dropdown opens, so they are not rendered inline.
+                    $options = $hasDynamicOptions ? null : $this->getOptions();
+                    ?>
+                    <?php
+                    $accessibilityAttributes = [
+                        ...$this->getAccessibilityAttributes(),
+                        'aria-required' => ($isRequired && (! $isDisabled)) ? 'true' : null,
+                        ...$extraInputAttributeBag->only(['aria-label', 'aria-labelledby', 'aria-describedby', 'aria-invalid', 'aria-busy', 'aria-required'])->getAttributes(),
+                    ];
+                    $accessibilityAttributes['aria-describedby'] = implode(' ', array_unique([
+                        ...$this->getDescriptionIds(),
+                        ...preg_split('/\s+/', trim($extraInputAttributeBag->get('aria-describedby') ?? ''), flags: PREG_SPLIT_NO_EMPTY),
+                    ])) ?: null;
+                    ?>
+
+                    <div
+                        class="fi-hidden"
+                        data-select-accessibility="<?= e(Js::encode($accessibilityAttributes)) ?>"
+                        x-data="{
+                            isDisabled: <?= Js::from($isDisabled) ?>,
+                            init() {
+                                const container = $el.nextElementSibling
+                                container.dispatchEvent(
+                                    new CustomEvent('set-select-property', {
+                                        detail: { isDisabled: this.isDisabled },
+                                    }),
+                                )
+                            },
+                        }"
+                    ></div>
+                    <div
+                        x-bind:inert="isLoading"
+                        x-bind:aria-hidden="isLoading"
+                        inert
+                        aria-hidden="true"
+                        x-load
+                        x-load-src="<?= e(FilamentAsset::getAlpineComponentSrc('select', 'filament/forms')) ?>"
+                        x-data="selectFormComponent({
+                                    canOptionLabelsWrap: <?= Js::from($canOptionLabelsWrap) ?>,
+                                    canSelectPlaceholder: <?= Js::from($canSelectPlaceholder) ?>,
+                                    clearButtonLabel: <?= Js::from(__('filament-forms::components.select.actions.clear.label')) ?>,
+                                    errorMessage: <?= Js::from(__('filament-forms::components.select.error_message')) ?>,
+                                    hasDynamicOptions: <?= Js::from($hasDynamicOptions) ?>,
+                                    hasDynamicSearchResults: <?= Js::from($this->hasDynamicSearchResults()) ?>,
+                                    hasInitialNoOptionsMessage: <?= Js::from($hasInitialNoOptionsMessage) ?>,
+                                    id: <?= Js::from($id) ?>,
+                                    initialOptionLabel: <?= Js::from((blank($state) || $isMultiple) ? null : $this->resolveOptionLabel(withDefault: false, options: $options)) ?>,
+                                    initialOptionLabels: <?= Js::from((filled($state) && $isMultiple) ? $this->transformOptionsForJs($this->getOptionLabels(withDefaults: false, options: $options)) : []) ?>,
+                                    initialState: <?= Js::from($state) ?>,
+                                    isAutofocused: <?= Js::from($isAutofocused) ?>,
+                                    isDisabled: <?= Js::from($isDisabled) ?>,
+                                    isHtmlAllowed: <?= Js::from($isHtmlAllowed) ?>,
+                                    isMultiple: <?= Js::from($isMultiple) ?>,
+                                    isReorderable: <?= Js::from($isReorderable) ?>,
+                                    isSearchable: <?= Js::from($isSearchable) ?>,
+                                    key: <?= Js::from($key) ?>,
+                                    livewireId: <?= Js::from($this->getLivewire()->getId()) ?>,
+                                    loadingMessage: <?= Js::from($this->getLoadingMessage()) ?>,
+                                    maxItems: <?= Js::from($this->getMaxItems()) ?>,
+                                    maxItemsMessage: <?= Js::from($this->getMaxItemsMessage()) ?>,
+                                    noOptionsMessage: <?= Js::from($this->getNoOptionsMessage()) ?>,
+                                    noSearchResultsMessage: <?= Js::from($this->getNoSearchResultsMessage()) ?>,
+                                    options: <?= Js::from($this->transformOptionsForJs($options ?? [])) ?>,
+                                    optionsLimit: <?= Js::from($this->getOptionsLimit()) ?>,
+                                    placeholder: <?= Js::from($this->getPlaceholder()) ?>,
+                                    position: <?= Js::from($this->getPosition()) ?>,
+                                    removeButtonLabel: <?= Js::from(__('filament-forms::components.select.actions.remove_option.label')) ?>,
+                                    searchDebounce: <?= Js::from($this->getSearchDebounce()) ?>,
+                                    searchingMessage: <?= Js::from($this->getSearchingMessage()) ?>,
+                                    searchLabel: <?= Js::from(__('filament-forms::components.select.search_label')) ?>,
+                                    searchPrompt: <?= Js::from($this->getSearchPrompt()) ?>,
+                                    searchableOptionFields: <?= Js::from($this->getSearchableOptionFields()) ?>,
+                                    state: $wire.<?= $this->applyStateBindingModifiers("\$entangle('{$statePath}')") ?>,
+                                    statePath: <?= Js::from($statePath) ?>,
+                                })"
+                        wire:ignore
+                        wire:key="<?= e($livewireKey) ?>.<?= substr(md5(serialize([$isDisabled, $isReorderable])), 0, 64) ?>"
+                        x-on:set-select-property="$event.detail.isDisabled ? select.disable() : select.enable()"
+                        <?= (new FilamentComponentAttributeBag)
+                            ->merge($this->getExtraAlpineAttributes(), escape: false)
+                            ->class(['fi-select-input', 'fi-async-component-content'])
+                            ->toHtml() ?>
+                    >
+                        <div x-ref="select"></div>
+                    </div>
+                <?php } ?>
+
+        <?php $slotHtml = ob_get_clean();
+
+        if (! $isNative) {
+            $slotHtml = $this->wrapAsyncComponentHtml(
+                $slotHtml,
+                key: $livewireKey . '.' . md5(serialize([$isDisabled, $isReorderable])),
+            );
+        }
+
+        return $this->wrapEmbeddedHtml(
+            $this->wrapInputHtml(
+                $slotHtml,
+                attributes: $wrapperAttributes,
+            ),
+            extraWrapperAttributes: ['class' => 'fi-fo-select-wrp'],
+        );
     }
 }

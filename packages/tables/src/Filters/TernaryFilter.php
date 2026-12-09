@@ -79,7 +79,7 @@ class TernaryFilter extends SelectFilter
     {
         $this->queries(
             true: function (Builder $query): Builder {
-                if ($this->queriesRelationships()) {
+                if ($this->hasRelationship()) {
                     return $query->whereRelation(
                         $this->getRelationshipName(),
                         $this->getRelationshipTitleAttribute(),
@@ -88,10 +88,10 @@ class TernaryFilter extends SelectFilter
                     );
                 }
 
-                return $query->whereNotNull($this->getAttribute());
+                return $query->whereNotNull($query->qualifyColumn($this->getAttribute()));
             },
             false: function (Builder $query): Builder {
-                if ($this->queriesRelationships()) {
+                if ($this->hasRelationship()) {
                     return $query->whereRelation(
                         $this->getRelationshipName(),
                         $this->getRelationshipTitleAttribute(),
@@ -99,7 +99,7 @@ class TernaryFilter extends SelectFilter
                     );
                 }
 
-                return $query->whereNull($this->getAttribute());
+                return $query->whereNull($query->qualifyColumn($this->getAttribute()));
             },
         );
 
@@ -110,7 +110,7 @@ class TernaryFilter extends SelectFilter
     {
         $this->queries(
             true: function (Builder $query): Builder {
-                if ($this->queriesRelationships()) {
+                if ($this->hasRelationship()) {
                     return $query->whereRelation(
                         $this->getRelationshipName(),
                         $this->getRelationshipTitleAttribute(),
@@ -118,10 +118,10 @@ class TernaryFilter extends SelectFilter
                     );
                 }
 
-                return $query->where($this->getAttribute(), true);
+                return $query->where($query->qualifyColumn($this->getAttribute()), true);
             },
             false: function (Builder $query): Builder {
-                if ($this->queriesRelationships()) {
+                if ($this->hasRelationship()) {
                     return $query->whereRelation(
                         $this->getRelationshipName(),
                         $this->getRelationshipTitleAttribute(),
@@ -129,7 +129,7 @@ class TernaryFilter extends SelectFilter
                     );
                 }
 
-                return $query->where($this->getAttribute(), false);
+                return $query->where($query->qualifyColumn($this->getAttribute()), false);
             },
         );
 

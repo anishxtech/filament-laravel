@@ -2,20 +2,30 @@
 
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
+use Filament\Actions\EditAction;
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
 use Filament\Tests\Fixtures\Models\Department;
 use Filament\Tests\Fixtures\Models\Post;
+use Filament\Tests\Fixtures\Models\PostMetadata;
 use Filament\Tests\Fixtures\Models\Ticket;
 use Filament\Tests\Fixtures\Models\User;
+use Filament\Tests\Fixtures\Resources\Posts\Pages\EditPost;
+use Filament\Tests\Fixtures\Resources\Posts\Pages\ViewPost;
+use Filament\Tests\Fixtures\Resources\Posts\Pages\ViewPostWithCreateInInfolist;
 use Filament\Tests\Fixtures\Resources\Tickets\Pages\EditTicket;
 use Filament\Tests\Fixtures\Resources\Tickets\RelationManagers\DepartmentsRelationManager;
 use Filament\Tests\Fixtures\Resources\Tickets\RelationManagers\DepartmentsRelationManagerWithPreservation;
 use Filament\Tests\Fixtures\Resources\Users\Pages\EditUser;
+use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithCreateAndMetadataRelationManager;
 use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithCreateAndPreserveRepeaterRelationManager;
 use Filament\Tests\Fixtures\Resources\Users\RelationManagers\PostsWithCreateAndPreserveRepeaterWithDefaultRelationManager;
 use Filament\Tests\Panels\Resources\TestCase;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 use function Pest\Laravel\assertDatabaseHas;
@@ -97,6 +107,16 @@ describe('creating records', function (): void {
             ->assertHasFormErrors(['name' => ['required']]);
     });
 
+    it('shows validation errors thrown after a `CreateAction` record is created in a rolled back transaction', function (): void {
+        livewire(EditPostWithRolledBackCreateAction::class, ['record' => Post::factory()->create()->getKey()])
+            ->callAction('createPost', [
+                'title' => $title = Str::random(),
+            ])
+            ->assertHasFormErrors(['title' => 'Rejected.']);
+
+        expect(Post::query()->where('title', $title)->exists())->toBeFalse();
+    });
+
     it('can cancel `CreateAction` without creating record', function (): void {
         $ticket = Ticket::factory()->create();
         $initialCount = Department::count();
@@ -106,9 +126,77 @@ describe('creating records', function (): void {
             ->fillForm([
                 'name' => Str::random(),
             ])
-            ->assertActionMounted(TestAction::make(CreateAction::class)->table());
+            ->unmountAction()
+            ->assertActionNotMounted();
 
         expect(Department::count())->toBe($initialCount);
+    });
+
+    it('does not mount a header `CreateAction` with a table record', function (): void {
+        $user = User::factory()->create();
+        $post = Post::factory()->for($user, 'author')->create();
+
+        livewire(PostsWithCreateAndMetadataRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->mountAction(TestAction::make(CreateAction::class)->table($post))
+            ->assertActionNotMounted();
+    });
+
+    it('does not save relationships to a table record denied `update()` when using `CreateAction`', function (): void {
+        Gate::policy(Post::class, CreateActionPostPolicy::class);
+
+        $user = User::factory()->create();
+        $post = Post::factory()->for($user, 'author')->create();
+        $metadata = PostMetadata::factory()->for($post)->create(['seo_title' => 'original']);
+
+        expect(Gate::allows('create', Post::class))->toBeTrue();
+        expect(Gate::allows('update', $post))->toBeFalse();
+
+        livewire(PostsWithCreateAndMetadataRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->mountAction(TestAction::make(EditAction::class)->table($post))
+            ->assertActionNotMounted();
+
+        livewire(PostsWithCreateAndMetadataRelationManager::class, ['ownerRecord' => $user, 'pageClass' => EditUser::class])
+            ->callAction(TestAction::make('createFromRecord')->table($post), [
+                'title' => $title = Str::random(),
+                'rating' => 5,
+                'metadata' => ['seo_title' => $seoTitle = Str::random()],
+            ])
+            ->assertHasNoFormErrors();
+
+        expect($metadata->refresh()->seo_title)->toBe('original');
+        expect(Post::query()->where('title', $title)->first()?->metadata?->seo_title)->toBe($seoTitle);
+    });
+
+    it('does not save relationships to the page record when using `CreateAction`', function (): void {
+        $post = Post::factory()->create();
+        $metadata = PostMetadata::factory()->for($post)->create(['seo_title' => 'original']);
+
+        livewire(ViewPost::class, ['record' => $post->getKey()])
+            ->callAction('createWithMetadata', [
+                'title' => $title = Str::random(),
+                'rating' => 5,
+                'metadata' => ['seo_title' => $seoTitle = Str::random()],
+            ])
+            ->assertHasNoFormErrors();
+
+        expect($metadata->refresh()->seo_title)->toBe('original');
+        expect(Post::query()->where('title', $title)->first()?->metadata?->seo_title)->toBe($seoTitle);
+    });
+
+    it('does not save relationships to a schema component record when using `CreateAction`', function (): void {
+        $post = Post::factory()->create();
+        $metadata = PostMetadata::factory()->for($post)->create(['seo_title' => 'original']);
+
+        livewire(ViewPostWithCreateInInfolist::class, ['record' => $post->getKey()])
+            ->callAction(TestAction::make('createFromInfolist')->schemaComponent('postSection', 'infolist'), [
+                'title' => $title = Str::random(),
+                'rating' => 5,
+                'metadata' => ['seo_title' => $seoTitle = Str::random()],
+            ])
+            ->assertHasNoFormErrors();
+
+        expect($metadata->refresh()->seo_title)->toBe('original');
+        expect(Post::query()->where('title', $title)->first()?->metadata?->seo_title)->toBe($seoTitle);
     });
 });
 
@@ -125,6 +213,20 @@ describe('create another', function (): void {
             ->assertHasNoFormErrors();
 
         assertDatabaseHas(Department::class, ['name' => $firstName]);
+    });
+
+    it('dispatches `reset-schema-component-state` after `create another` so `autofocus()` fields refocus', function (): void {
+        $ticket = Ticket::factory()->create();
+
+        $component = livewire(DepartmentsRelationManager::class, ['ownerRecord' => $ticket, 'pageClass' => EditTicket::class])
+            ->mountAction(TestAction::make(CreateAction::class)->table(), ['another' => true])
+            ->fillForm([
+                'name' => Str::random(),
+            ])
+            ->callMountedAction()
+            ->assertHasNoFormErrors();
+
+        $component->assertDispatched('reset-schema-component-state', livewireId: $component->instance()->getId());
     });
 
     it('can create another record and preserve data using `CreateAction`', function (): void {
@@ -342,9 +444,52 @@ it('returns `null` from `getRelationship()` by default', function (): void {
     expect($action->getRelationship())->toBeNull();
 });
 
+it('only inherits a table relationship for records of the relationship\'s model', function (): void {
+    $table = livewire(DepartmentsRelationManager::class, ['ownerRecord' => Ticket::factory()->create(), 'pageClass' => EditTicket::class])
+        ->instance()
+        ->getTable();
+
+    expect(CreateAction::make()->table($table)->getRelationship())->toBeInstanceOf(BelongsToMany::class)
+        ->and(CreateAction::make()->model(Department::class)->table($table)->getRelationship())->toBeInstanceOf(BelongsToMany::class)
+        ->and(CreateAction::make()->model(Post::class)->table($table)->getRelationship())->toBeNull();
+});
+
 it('can set `disableCreateAnother()` with a `Closure`', function (): void {
     $action = CreateAction::make()
         ->disableCreateAnother(static fn (): bool => true);
 
     expect($action->canCreateAnother())->toBeFalse();
 });
+
+class CreateActionPostPolicy
+{
+    public function create(User $user): bool
+    {
+        return true;
+    }
+
+    public function update(User $user, Post $post): bool
+    {
+        return false;
+    }
+}
+
+class EditPostWithRolledBackCreateAction extends EditPost
+{
+    protected function getHeaderActions(): array
+    {
+        return [
+            CreateAction::make('createPost')
+                ->modal()
+                ->schema([
+                    TextInput::make('title'),
+                ])
+                ->databaseTransaction()
+                ->after(function (Post $record): void {
+                    $record->update(['title2' => 'Updated after creation']);
+
+                    throw ValidationException::withMessages(['mountedActions.0.data.title' => 'Rejected.']);
+                }),
+        ];
+    }
+}

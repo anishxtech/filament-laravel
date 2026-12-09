@@ -4,11 +4,17 @@ namespace Filament\Tests\Forms\Components;
 
 use Filament\Forms\Components\CodeEditor;
 use Filament\Forms\Components\CodeEditor\Enums\Language;
+use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Schema;
+use Filament\Tests\Fixtures\Enums\IntegerBackedEnum;
 use Filament\Tests\Fixtures\Livewire\Livewire;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\TestCase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\ComponentAttributeBag;
 
 use function Filament\Tests\livewire;
@@ -17,6 +23,11 @@ uses(TestCase::class);
 
 beforeEach(function (): void {
     Artisan::call('filament:assets');
+
+    Route::get('/code-editor-language.js', static fn () => response(
+        file_get_contents(__DIR__ . '/../../../resources/js/code-editor-language.js'),
+        headers: ['Content-Type' => 'text/javascript'],
+    ));
 });
 
 it('can render', function (): void {
@@ -60,6 +71,18 @@ describe('language', function (): void {
 
         expect($editor->getLanguage())->toBe(Language::Json);
     });
+
+    it('can set `language()` to a module URL', function (bool $useClosure): void {
+        $url = '/js/code-editor-language.js';
+        $editor = CodeEditor::make('code')
+            ->language($useClosure ? static fn (): string => $url : $url);
+
+        expect($editor->getLanguage())->toBe($url);
+
+        $editor->language(null);
+
+        expect($editor->getLanguage())->toBeNull();
+    })->with([false, true]);
 
     it('can clear `language()` with `null`', function (): void {
         $editor = CodeEditor::make('code')
@@ -147,6 +170,88 @@ describe('extra Alpine attributes', function (): void {
     });
 });
 
+describe('validation', function (): void {
+    it('validates numeric state without changing its type', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([CodeEditor::make('value')->default($state)])
+            ->fill();
+
+        expect($schema->validate()['data']['value'])->toBe($state)
+            ->and($schema->getState()['value'])->toBe($state);
+    })->with([
+        [123456],
+        [1234.5],
+        ['012345'],
+    ]);
+
+    it('validates integer-backed enum state without changing the saved type', function (string $source): void {
+        $field = CodeEditor::make('value');
+
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                ($source === 'repeater')
+                    ? Repeater::make('items')->schema([$field])->default([['value' => IntegerBackedEnum::Two]])
+                    : $field->default(($source === 'default') ? IntegerBackedEnum::Two : null),
+            ])
+            ->fill(($source === 'fill') ? ['value' => IntegerBackedEnum::Two] : null);
+
+        $validatedState = $schema->validate()['data'];
+        $state = $schema->getState();
+
+        if ($source === 'repeater') {
+            $validatedState = Arr::first($validatedState['items']);
+            $state = Arr::first($state['items']);
+        }
+
+        expect($validatedState['value'])->toBe(2)
+            ->and($state['value'])->toBe(IntegerBackedEnum::Two);
+    })->with(['default', 'fill', 'repeater']);
+
+    it('preserves integer-backed enum state passed to `mutateStateForValidationUsing()`', function (): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                CodeEditor::make('value')
+                    ->mutateStateForValidationUsing(static fn (IntegerBackedEnum $state): string => (string) ($state->value + 1)),
+            ])
+            ->fill(['value' => IntegerBackedEnum::Two]);
+
+        expect($schema->validate()['data']['value'])->toBe('3')
+            ->and($schema->getState()['value'])->toBe(IntegerBackedEnum::Two);
+    });
+
+    it('rejects non-textual state through schema validation', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([CodeEditor::make('value')->default($state)])
+            ->fill();
+
+        expect(fn (): array => $schema->getState())->toThrow(ValidationException::class);
+    })->with([
+        'array' => [['unexpected']],
+        'true' => [true],
+        'false' => [false],
+    ]);
+
+    it('rejects array state by default', function (): void {
+        $field = CodeEditor::make('value')->container(Schema::make(Livewire::make()));
+        $validator = Validator::make(['value' => ['unexpected']], ['value' => $field->getValidationRules()]);
+
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->first('value'))->toBe('The value field must be a string.');
+    });
+
+    it('accepts string and nullable state by default', function (): void {
+        $field = CodeEditor::make('value')->container(Schema::make(Livewire::make()));
+
+        foreach (['012345', '', null] as $state) {
+            expect(Validator::make(['value' => $state], ['value' => $field->getValidationRules()])->passes())->toBeTrue();
+        }
+    });
+});
+
 describe('rendering', function (): void {
     it('can render with `language()` set via `Closure`', function (): void {
         livewire(TestComponentWithClosureLanguageCodeEditor::class)
@@ -195,13 +300,61 @@ describe('rendering', function (): void {
 });
 
 it('can render `CodeEditor` in the browser', function (): void {
-    retry(10, function (): void {
-        $this->actingAs(User::factory()->create());
+    $this->actingAs(User::factory()->create());
 
-        visit('/code-editor-browser-test')
-            ->assertSee('Test Code Editor')
-            ->assertNoSmoke();
-    });
+    $page = visit('/code-editor-browser-test');
+
+    $page
+        ->assertNoSmoke()
+        ->assertNoAccessibilityIssues();
+
+    $page->inDarkMode()
+        ->assertNoAccessibilityIssues();
+});
+
+it('can load a custom `language()` module and save edits', function (): void {
+    $this->actingAs(User::factory()->create());
+
+    $page = visit('/code-editor-browser-test?customLanguage=1');
+
+    $page
+        ->assertAttribute('[role="textbox"]', 'data-custom-language', 'loaded')
+        ->type('[role="textbox"]', 'server {')
+        ->keys('[role="textbox"]', ['End', 'Tab'])
+        ->click('Save')
+        ->assertScript('document.querySelector(\'[data-testid="saved-code"]\').textContent', '    server {')
+        ->assertNoSmoke()
+        ->assertNoAccessibilityIssues();
+
+    $page->inDarkMode()->assertNoAccessibilityIssues();
+});
+
+it('preserves disabled behavior with a custom `language()` module', function (): void {
+    $this->actingAs(User::factory()->create());
+
+    visit('/code-editor-browser-test?customLanguage=1&disabled=1')
+        ->assertAttribute('[role="textbox"]', 'data-custom-language', 'loaded')
+        ->assertAttribute('[role="textbox"]', 'contenteditable', 'false')
+        ->assertNoSmoke()
+        ->assertNoAccessibilityIssues();
+});
+
+it('preserves edits when Livewire replaces a reconfigured async control', function (): void {
+    $this->actingAs(User::factory()->create());
+
+    visit('/code-editor-browser-test')
+        ->assertAttribute('[role="textbox"]', 'contenteditable', 'true')
+        ->type('[role="textbox"]', 'Existing code')
+        ->click('Toggle disabled')
+        ->assertAttribute('[role="textbox"]', 'contenteditable', 'false')
+        ->assertSeeIn('[role="textbox"]', 'Existing code')
+        ->click('Toggle disabled')
+        ->assertAttribute('[role="textbox"]', 'contenteditable', 'true')
+        ->keys('[role="textbox"]', 'End')
+        ->typeSlowly('[role="textbox"]', ' edited', 0)
+        ->click('Save')
+        ->assertSeeIn('[data-testid="saved-code"]', 'Existing code edited')
+        ->assertNoSmoke();
 });
 
 class TestComponentWithCodeEditor extends Livewire

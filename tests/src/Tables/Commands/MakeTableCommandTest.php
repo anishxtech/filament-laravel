@@ -4,7 +4,7 @@ use Filament\Tests\TestCase;
 
 use function PHPUnit\Framework\assertFileExists;
 
-uses(TestCase::class)->group('commands');
+uses(TestCase::class)->group('serial');
 
 it('can generate a table class', function (): void {
     $this->withoutMockingConsoleOutput();
@@ -40,12 +40,15 @@ it('can generate a table class with generated columns', function (): void {
     $this->artisan('make:filament-table', [
         'name' => 'PostsTable',
         'model' => 'Post',
+        '--model-namespace' => 'Filament\Tests\Fixtures\Models',
         '--generate' => true,
         '--no-interaction' => true,
     ]);
 
     assertFileExists($path = app_path('Filament/Tables/PostsTable.php'));
     expect(file_get_contents($path))
+        ->toContain("TextColumn::make('title')", "IconColumn::make('is_published')")
+        ->not->toContain("::make('location')")
         ->toMatchSnapshot();
 });
 

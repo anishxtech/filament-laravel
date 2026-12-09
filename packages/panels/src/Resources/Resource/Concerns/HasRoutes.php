@@ -18,6 +18,11 @@ trait HasRoutes
 {
     protected static ?string $slug = null;
 
+    /**
+     * @var array<class-string, string>
+     */
+    protected static array $cachedDefaultSlugs = [];
+
     protected static ?string $recordRouteKeyName = null;
 
     /**
@@ -105,6 +110,8 @@ trait HasRoutes
             $parentResource->getParentResource()::registerRoutes($panel, function () use ($panel, $parentResource, $registerPageRoutes): void {
                 Route::name($parentResource->getRouteName() . '.')
                     ->prefix('{' . $parentResource->getParentRouteParameterName() . '}/' . static::getSlug($panel))
+                    ->middleware(static::getRouteMiddleware($panel))
+                    ->withoutMiddleware(static::getWithoutRouteMiddleware($panel))
                     ->group($registerPageRoutes);
             });
 
@@ -174,6 +181,11 @@ trait HasRoutes
     }
 
     public static function getDefaultSlug(): string
+    {
+        return static::$cachedDefaultSlugs[static::class] ??= static::resolveDefaultSlug();
+    }
+
+    protected static function resolveDefaultSlug(): string
     {
         if (filled(static::$slug)) {
             return static::$slug;

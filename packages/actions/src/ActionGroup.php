@@ -21,6 +21,7 @@ use Filament\Support\Enums\IconSize;
 use Filament\Support\Enums\Width;
 use Filament\Support\Facades\FilamentIcon;
 use Filament\Support\Icons\Heroicon;
+use Filament\Support\View\ComponentAttributeBag as FilamentComponentAttributeBag;
 use Filament\Support\View\Concerns\CanGenerateBadgeHtml;
 use Filament\Support\View\Concerns\CanGenerateButtonHtml;
 use Filament\Support\View\Concerns\CanGenerateDropdownItemHtml;
@@ -48,7 +49,7 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
     use Concerns\CanBeHidden {
         isHidden as baseIsHidden;
     }
-    use Concerns\CanBeLabeledFrom;
+    use Concerns\CanBeLabeledFromBreakpoint;
     use Concerns\CanBeOutlined;
     use Concerns\HasDropdown;
     use Concerns\HasGroupedIcon;
@@ -272,6 +273,19 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
 
     public function isHidden(): bool
     {
+        if (! $this->hasTable()) {
+            return $this->resolveIsHidden();
+        }
+
+        if (! $this->prepareVisibilityCache()) {
+            return $this->resolveIsHidden();
+        }
+
+        return $this->cachedIsHidden ??= $this->resolveIsHidden();
+    }
+
+    protected function resolveIsHidden(): bool
+    {
         if ($this->baseIsHidden()) {
             return true;
         }
@@ -300,8 +314,11 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             $icon = $icon->value;
         }
 
+        $actions = $this->getActions();
+        $visibleActions = array_filter($actions, fn (Action | ActionGroup $action): bool => $action->isVisible());
+
         return [
-            'actions' => collect($this->getActions())->toArray(),
+            'actions' => collect(array_is_list($actions) ? array_values($visibleActions) : $visibleActions)->toArray(),
             'color' => $this->getColor(),
             'dropdownMaxHeight' => $this->getDropdownMaxHeight(),
             'dropdownOffset' => $this->getDropdownOffset(),
@@ -504,7 +521,7 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         $maxHeight = $this->getDropdownMaxHeight();
         $width = $this->getDropdownWidth();
 
-        $panelAttributes = (new ComponentAttributeBag)
+        $panelAttributes = (new FilamentComponentAttributeBag)
             ->class([
                 'fi-dropdown-panel',
                 ($width instanceof Width) ? "fi-width-{$width->value}" : (is_string($width) ? $width : ''),
@@ -521,8 +538,6 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             <?= $this->getExtraDropdownAttributeBag()->class(['fi-dropdown'])->toHtml() ?>
         >
             <div
-                x-on:keyup.enter="toggle($event)"
-                x-on:keyup.space="toggle($event)"
                 x-on:mousedown="if ($event.button === 0) toggle($event)"
                 class="fi-dropdown-trigger"
             >
@@ -535,10 +550,11 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
                 x-ref="panel"
                 x-transition:enter-start="fi-opacity-0"
                 x-transition:leave-end="fi-opacity-0"
+                role="menu"
                 <?= $panelAttributes->toHtml() ?>
             >
                 <?php foreach ($actionLists as $actions) { ?>
-                    <div class="fi-dropdown-list">
+                    <div class="fi-dropdown-list" role="group">
                         <?php foreach ($actions as $action) { ?>
                             <?= $action->toHtml() ?>
                         <?php } ?>
@@ -598,6 +614,9 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         return $this->evaluate($this->defaultTriggerView);
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     public function toTriggerHtml(): string
     {
         return match ($this->getTriggerView()) {
@@ -610,16 +629,20 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         };
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     protected function toBadgeTriggerHtml(): string
     {
         return $this->generateBadgeHtml(
-            attributes: (new ComponentAttributeBag)
+            attributes: (new FilamentComponentAttributeBag)
                 ->merge($this->getExtraAttributes(), escape: false)
                 ->class(['fi-ac-badge-group']),
             color: $this->getColor(),
             icon: $this->getIcon(),
             iconPosition: $this->getIconPosition(),
             iconSize: $this->getIconSize(),
+            isDisabledDuringLoading: false,
             label: $this->getLabel(),
             size: $this->getSize(),
             tag: 'button',
@@ -627,10 +650,13 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         );
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     protected function toButtonTriggerHtml(): string
     {
         return $this->generateButtonHtml(
-            attributes: (new ComponentAttributeBag)
+            attributes: (new FilamentComponentAttributeBag)
                 ->merge($this->getExtraAttributes(), escape: false)
                 ->class(['fi-ac-btn-group']),
             badge: $badge = $this->getBadge(),
@@ -639,6 +665,7 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             icon: $this->getIcon(),
             iconPosition: $this->getIconPosition(),
             iconSize: $this->getIconSize(),
+            isDisabledDuringLoading: false,
             isLabelSrOnly: $this->isLabelHidden(),
             isOutlined: $this->isOutlined(),
             label: $this->getLabel(),
@@ -649,10 +676,13 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         );
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     protected function toGroupedTriggerHtml(): string
     {
         return $this->generateDropdownItemHtml(
-            attributes: (new ComponentAttributeBag)
+            attributes: (new FilamentComponentAttributeBag)
                 ->merge($this->getExtraAttributes(), escape: false)
                 ->class(['fi-ac-grouped-group']),
             badge: $badge = $this->getBadge(),
@@ -661,16 +691,20 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             color: $this->getColor(),
             icon: $this->getIcon(),
             iconSize: $this->getIconSize(),
+            isDisabledDuringLoading: false,
             label: $this->getLabel(),
             tag: 'button',
             tooltip: $this->getTooltip(),
         );
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     protected function toIconButtonTriggerHtml(): string
     {
         return $this->generateIconButtonHtml(
-            attributes: (new ComponentAttributeBag)
+            attributes: (new FilamentComponentAttributeBag)
                 ->merge($this->getExtraAttributes(), escape: false)
                 ->class(['fi-ac-icon-btn-group']),
             badge: $badge = $this->getBadge(),
@@ -678,6 +712,7 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             color: $this->getColor(),
             icon: $this->getIcon(),
             iconSize: $this->getIconSize(),
+            isDisabledDuringLoading: false,
             label: $this->getLabel(),
             size: $this->getSize(),
             tag: 'button',
@@ -685,10 +720,13 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         );
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     protected function toLinkTriggerHtml(): string
     {
         return $this->generateLinkHtml(
-            attributes: (new ComponentAttributeBag)
+            attributes: (new FilamentComponentAttributeBag)
                 ->merge($this->getExtraAttributes(), escape: false)
                 ->class(['fi-ac-link-group']),
             badge: $badge = $this->getBadge(),
@@ -697,6 +735,7 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             icon: $this->getIcon(),
             iconPosition: $this->getIconPosition(),
             iconSize: $this->getIconSize(),
+            isDisabledDuringLoading: false,
             isLabelSrOnly: $this->isLabelHidden(),
             label: $this->getLabel(),
             size: $this->getSize(),
@@ -705,12 +744,15 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         );
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     public function renderTrigger(): View
     {
         return view(
             $this->getTriggerView(),
             [
-                'attributes' => new ComponentAttributeBag,
+                'attributes' => new FilamentComponentAttributeBag,
                 ...$this->extractPublicMethods(),
                 $this->viewIdentifier => $this,
                 ...$this->viewData,
@@ -733,10 +775,18 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
             $this->actions,
         );
 
-        $this->flatActions = array_map(
-            fn (Action $action): Action => $action->getClone()->group($this),
-            $this->flatActions,
-        );
+        $this->flatActions = [];
+
+        foreach ($this->actions as $action) {
+            if ($action instanceof ActionGroup) {
+                $this->flatActions = [
+                    ...$this->flatActions,
+                    ...$action->getFlatActions(),
+                ];
+            } else {
+                $this->flatActions[$action->getName()] = $action;
+            }
+        }
     }
 
     /**
@@ -748,6 +798,10 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
         // pass unsanitized user input as attribute names or values.
 
         if ($merge) {
+            if (is_array($attributes) && in_array($attributes, $this->extraDropdownAttributes, strict: true)) {
+                return $this;
+            }
+
             $this->extraDropdownAttributes[] = $attributes;
         } else {
             $this->extraDropdownAttributes = [$attributes];
@@ -761,7 +815,7 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
      */
     public function getExtraDropdownAttributes(): array
     {
-        $temporaryAttributeBag = new ComponentAttributeBag;
+        $temporaryAttributeBag = new FilamentComponentAttributeBag;
 
         foreach ($this->extraDropdownAttributes as $extraDropdownAttributes) {
             $temporaryAttributeBag = $temporaryAttributeBag->merge($this->evaluate($extraDropdownAttributes), escape: false);
@@ -772,6 +826,6 @@ class ActionGroup extends ViewComponent implements Arrayable, HasEmbeddedView
 
     public function getExtraDropdownAttributeBag(): ComponentAttributeBag
     {
-        return new ComponentAttributeBag($this->getExtraDropdownAttributes());
+        return new FilamentComponentAttributeBag($this->getExtraDropdownAttributes());
     }
 }

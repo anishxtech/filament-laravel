@@ -7,7 +7,7 @@ use Filament\Tests\TestCase;
 
 use function PHPUnit\Framework\assertFileExists;
 
-uses(TestCase::class)->group('commands');
+uses(TestCase::class)->group('serial');
 
 beforeEach(function (): void {
     config()->set('filament.file_generation.flags', [
@@ -44,11 +44,10 @@ beforeEach(function (): void {
     require_once app_path('Filament/Resources/UserResource/Pages/CreateUser.php');
     require_once app_path('Filament/Resources/UserResource/Pages/EditUser.php');
 
-    invade(Filament::getCurrentOrDefaultPanel())->resources = [
-        ...invade(Filament::getCurrentOrDefaultPanel())->resources,
+    Filament::getCurrentOrDefaultPanel()->resources([
         app()->getNamespace() . 'Filament\\Resources\\TeamResource',
         app()->getNamespace() . 'Filament\\Resources\\UserResource',
-    ];
+    ]);
 
     MakeRelationManagerCommand::$shouldCheckModelsForSoftDeletes = false;
 });

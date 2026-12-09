@@ -1,11 +1,16 @@
 <?php
 
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Textarea;
 use Filament\Schemas\Schema;
+use Filament\Tests\Fixtures\Enums\IntegerBackedEnum;
 use Filament\Tests\Fixtures\Livewire\Livewire;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\TestCase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 
@@ -33,100 +38,103 @@ it('can `trim()` whitespace from `Textarea`', function (mixed $input, mixed $exp
     ["\t\n　", ''],
 ]);
 
-it('can set `autosize()`', function (): void {
-    $textarea = Textarea::make('content');
+it('trims `Textarea` input without re-trimming dehydration callback output', function (): void {
+    $schema = Schema::make(Livewire::make())
+        ->statePath('data')
+        ->components([
+            $textarea = Textarea::make('content')
+                ->trim()
+                ->stripCharacters('#')
+                ->dehydrateStateUsing(static fn (string $state): string => "  {$state}  "),
+        ])
+        ->fill(['content' => "#　first\nsecond　#"]);
 
-    expect($textarea->shouldAutosize())->toBeFalse();
-
-    $textarea->autosize();
-
-    expect($textarea->shouldAutosize())->toBeTrue();
+    expect($textarea->getState())->toBe("first\nsecond")
+        ->and($textarea->getGetCallback()('content'))->toBe("first\nsecond")
+        ->and($schema->getRawState()['content'])->toBe("　first\nsecond　")
+        ->and($schema->getState()['content'])->toBe("  first\nsecond  ");
 });
 
-it('can set `cols()`', function (): void {
-    $textarea = Textarea::make('content');
+describe('autosizing', function (): void {
+    it('can set `autosize()`', function (): void {
+        $textarea = Textarea::make('content');
 
-    expect($textarea->getCols())->toBeNull();
+        expect($textarea->shouldAutosize())->toBeFalse();
 
-    $textarea->cols(40);
+        $textarea->autosize();
 
-    expect($textarea->getCols())->toBe(40);
+        expect($textarea->shouldAutosize())->toBeTrue();
+    });
+
+    it('can set `autosize()` with a `Closure`', function (): void {
+        $textarea = Textarea::make('content')
+            ->autosize(static fn (): bool => true);
+
+        expect($textarea->shouldAutosize())->toBeTrue();
+    });
+
+    it('can undo `autosize()` with `false`', function (): void {
+        $textarea = Textarea::make('content')
+            ->autosize()
+            ->autosize(false);
+
+        expect($textarea->shouldAutosize())->toBeFalse();
+    });
 });
 
-it('can set `rows()`', function (): void {
-    $textarea = Textarea::make('content');
+describe('columns', function (): void {
+    it('can set `cols()`', function (): void {
+        $textarea = Textarea::make('content');
 
-    expect($textarea->getRows())->toBeNull();
+        expect($textarea->getCols())->toBeNull();
 
-    $textarea->rows(10);
+        $textarea->cols(40);
 
-    expect($textarea->getRows())->toBe(10);
+        expect($textarea->getCols())->toBe(40);
+    });
+
+    it('can set `cols()` with a `Closure`', function (): void {
+        $textarea = Textarea::make('content')
+            ->cols(static fn (): int => 60);
+
+        expect($textarea->getCols())->toBe(60);
+    });
+
+    it('can clear `cols()` with `null`', function (): void {
+        $textarea = Textarea::make('content')
+            ->cols(40)
+            ->cols(null);
+
+        expect($textarea->getCols())->toBeNull();
+    });
 });
 
-it('can set `autosize()` with a `Closure`', function (): void {
-    $textarea = Textarea::make('content')
-        ->autosize(static fn (): bool => true);
+describe('rows', function (): void {
+    it('can set `rows()`', function (): void {
+        $textarea = Textarea::make('content');
 
-    expect($textarea->shouldAutosize())->toBeTrue();
+        expect($textarea->getRows())->toBeNull();
+
+        $textarea->rows(10);
+
+        expect($textarea->getRows())->toBe(10);
+    });
+
+    it('can set `rows()` with a `Closure`', function (): void {
+        $textarea = Textarea::make('content')
+            ->rows(static fn (): int => 15);
+
+        expect($textarea->getRows())->toBe(15);
+    });
+
+    it('can clear `rows()` with `null`', function (): void {
+        $textarea = Textarea::make('content')
+            ->rows(10)
+            ->rows(null);
+
+        expect($textarea->getRows())->toBeNull();
+    });
 });
-
-it('can undo `autosize()` with `false`', function (): void {
-    $textarea = Textarea::make('content')
-        ->autosize()
-        ->autosize(false);
-
-    expect($textarea->shouldAutosize())->toBeFalse();
-});
-
-it('can set `cols()` with a `Closure`', function (): void {
-    $textarea = Textarea::make('content')
-        ->cols(static fn (): int => 60);
-
-    expect($textarea->getCols())->toBe(60);
-});
-
-it('can set `rows()` with a `Closure`', function (): void {
-    $textarea = Textarea::make('content')
-        ->rows(static fn (): int => 15);
-
-    expect($textarea->getRows())->toBe(15);
-});
-
-it('can clear `cols()` with `null`', function (): void {
-    $textarea = Textarea::make('content')
-        ->cols(40)
-        ->cols(null);
-
-    expect($textarea->getCols())->toBeNull();
-});
-
-it('can clear `rows()` with `null`', function (): void {
-    $textarea = Textarea::make('content')
-        ->rows(10)
-        ->rows(null);
-
-    expect($textarea->getRows())->toBeNull();
-});
-
-class TestComponentWithTextareaTrim extends Livewire
-{
-    public $data = [];
-
-    public function form(Schema $form): Schema
-    {
-        return $form
-            ->schema([
-                Textarea::make('description')
-                    ->trim(),
-            ])
-            ->statePath('data');
-    }
-
-    public function save(): void
-    {
-        $this->data = $this->form->getState();
-    }
-}
 
 describe('autocomplete', function (): void {
     it('returns `null` for `getAutocomplete()` by default', function (): void {
@@ -218,6 +226,88 @@ describe('placeholder', function (): void {
     });
 });
 
+describe('validation', function (): void {
+    it('validates numeric state without changing its type', function (mixed $state, bool $isTrimmed): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([Textarea::make('value')->trim($isTrimmed)->default($state)])
+            ->fill();
+
+        expect($schema->validate()['data']['value'])->toBe($state)
+            ->and($schema->getState()['value'])->toBe($state);
+    })->with([
+        [123456],
+        [1234.5],
+        ['012345'],
+    ])->with([true, false]);
+
+    it('validates integer-backed enum state without changing the saved type', function (string $source): void {
+        $field = Textarea::make('value');
+
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                ($source === 'repeater')
+                    ? Repeater::make('items')->schema([$field])->default([['value' => IntegerBackedEnum::Two]])
+                    : $field->default(($source === 'default') ? IntegerBackedEnum::Two : null),
+            ])
+            ->fill(($source === 'fill') ? ['value' => IntegerBackedEnum::Two] : null);
+
+        $validatedState = $schema->validate()['data'];
+        $state = $schema->getState();
+
+        if ($source === 'repeater') {
+            $validatedState = Arr::first($validatedState['items']);
+            $state = Arr::first($state['items']);
+        }
+
+        expect($validatedState['value'])->toBe(2)
+            ->and($state['value'])->toBe(IntegerBackedEnum::Two);
+    })->with(['default', 'fill', 'repeater']);
+
+    it('preserves integer-backed enum state passed to `mutateStateForValidationUsing()`', function (): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                Textarea::make('value')
+                    ->mutateStateForValidationUsing(static fn (IntegerBackedEnum $state): string => (string) ($state->value + 1)),
+            ])
+            ->fill(['value' => IntegerBackedEnum::Two]);
+
+        expect($schema->validate()['data']['value'])->toBe('3')
+            ->and($schema->getState()['value'])->toBe(IntegerBackedEnum::Two);
+    });
+
+    it('rejects non-textual state through schema validation', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([Textarea::make('value')->default($state)])
+            ->fill();
+
+        expect(fn (): array => $schema->getState())->toThrow(ValidationException::class);
+    })->with([
+        'array' => [['unexpected']],
+        'true' => [true],
+        'false' => [false],
+    ]);
+
+    it('rejects array state by default', function (): void {
+        $field = Textarea::make('value')->container(Schema::make(Livewire::make()));
+        $validator = Validator::make(['value' => ['unexpected']], ['value' => $field->getValidationRules()]);
+
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->first('value'))->toBe('The value field must be a string.');
+    });
+
+    it('accepts string and nullable state by default', function (): void {
+        $field = Textarea::make('value')->container(Schema::make(Livewire::make()));
+
+        foreach (['012345', '', null] as $state) {
+            expect(Validator::make(['value' => $state], ['value' => $field->getValidationRules()])->passes())->toBeTrue();
+        }
+    });
+});
+
 describe('rendering', function (): void {
     it('can render with `autosize()`', function (): void {
         livewire(RenderTextareaWithAutosize::class)->assertSuccessful();
@@ -293,18 +383,16 @@ describe('rendering', function (): void {
 });
 
 it('can render `Textarea` in the browser', function (): void {
-    retry(10, function (): void {
-        $this->actingAs(User::factory()->create());
+    $this->actingAs(User::factory()->create());
 
-        visit('/textarea-test')
-            ->assertSee('Test Textarea')
-            ->assertNoSmoke()
-            ->assertNoAccessibilityIssues();
+    $page = visit('/textarea-browser-test');
 
-        visit('/textarea-test')
-            ->inDarkMode()
-            ->assertNoAccessibilityIssues();
-    });
+    $page
+        ->assertNoSmoke()
+        ->assertNoAccessibilityIssues();
+
+    $page->inDarkMode()
+        ->assertNoAccessibilityIssues();
 });
 
 class RenderTextareaWithAutosize extends Livewire
@@ -448,5 +536,25 @@ class RenderTextareaWithClosurePlaceholder extends Livewire
     public function form(Schema $form): Schema
     {
         return $form->schema([Textarea::make('content')->placeholder(static fn (): string => 'Dynamic')])->statePath('data');
+    }
+}
+
+class TestComponentWithTextareaTrim extends Livewire
+{
+    public $data = [];
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                Textarea::make('description')
+                    ->trim(),
+            ])
+            ->statePath('data');
+    }
+
+    public function save(): void
+    {
+        $this->data = $this->form->getState();
     }
 }

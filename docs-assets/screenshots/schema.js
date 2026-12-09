@@ -1,3 +1,16 @@
+// Blur whichever element is focused, repeatedly, for a while: a modal can
+// autofocus its first field some time after opening, and whether the focus
+// ring renders depends on Chromium's timing-sensitive `:focus-visible`
+// heuristic, which varies between runs.
+const blurActiveElement = async (page, duration = 2000) => {
+    const endTime = Date.now() + duration
+
+    while (Date.now() < endTime) {
+        await page.evaluate(() => document.activeElement?.blur())
+        await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+}
+
 export default {
     'actions/create-action/modal': {
         url: 'actions-crud',
@@ -51,6 +64,8 @@ export default {
             const buttons = await page.$$('[wire\\:click*="mountAction(\'view\'"]')
             if (buttons.length > 0) await buttons[0].click()
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
@@ -66,6 +81,8 @@ export default {
             const buttons = await page.$$('[wire\\:click*="mountAction(\'delete\'"]')
             if (buttons.length > 0) await buttons[0].click()
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
@@ -97,6 +114,8 @@ export default {
             const buttons = await page.$$('[wire\\:click*="mountAction(\'forceDelete\'"]')
             if (buttons.length > 0) await buttons[0].click()
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
@@ -112,6 +131,8 @@ export default {
             const buttons = await page.$$('[wire\\:click*="mountAction(\'restore\'"]')
             if (buttons.length > 0) await buttons[0].click()
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
@@ -258,6 +279,8 @@ export default {
             await page.click('#confirmationModalAction button')
             await page.waitForSelector('#modal h2')
 
+            await blurActiveElement(page)
+
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
         selector: '.fi-modal-window-ctn',
@@ -273,7 +296,19 @@ export default {
             await page.click('#confirmationModalCustomTextAction button')
             await page.waitForSelector('#modal h2')
 
+            await blurActiveElement(page)
+
             await new Promise((resolve) => setTimeout(resolve, 300))
+        },
+        selector: '.fi-modal-window-ctn',
+    },
+    'actions/modal/eyebrow': {
+        url: 'actions',
+        viewport: { width: 640, height: 360, deviceScaleFactor: 3 },
+        before: async (page) => {
+            await page.click('#modalEyebrowAction button')
+            await page.waitForSelector('#modal h2', { visible: true })
+            await blurActiveElement(page)
         },
         selector: '.fi-modal-window-ctn',
     },
@@ -287,6 +322,8 @@ export default {
         before: async (page) => {
             await page.click('#modalIconAction button')
             await page.waitForSelector('#modal h2')
+
+            await blurActiveElement(page)
 
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
@@ -303,7 +340,7 @@ export default {
             await page.click('#modalFormAction button')
             await page.waitForSelector('#modal h2')
 
-            await new Promise((resolve) => setTimeout(resolve, 300))
+            await blurActiveElement(page)
         },
         selector: '.fi-modal-window-ctn',
     },
@@ -317,6 +354,8 @@ export default {
         before: async (page) => {
             await page.click('#modalSchemaAction button')
             await page.waitForSelector('#modal h2')
+
+            await blurActiveElement(page)
 
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
@@ -333,6 +372,8 @@ export default {
             await page.click('#wizardAction button')
             await page.waitForSelector('#modal h2')
 
+            await blurActiveElement(page)
+
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
         selector: '.fi-modal-window-ctn',
@@ -347,6 +388,8 @@ export default {
         before: async (page) => {
             await page.click('#slideOverAction button')
             await page.waitForSelector('#modal h2')
+
+            await blurActiveElement(page)
 
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
@@ -363,6 +406,8 @@ export default {
             await page.click('#slideOverStartAction button')
             await page.waitForSelector('#modal h2')
 
+            await blurActiveElement(page)
+
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
         selector: '.fi-modal-window-ctn',
@@ -377,6 +422,8 @@ export default {
         before: async (page) => {
             await page.click('#modalNoCloseButtonAction button')
             await page.waitForSelector('#modal h2')
+
+            await blurActiveElement(page)
 
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
@@ -393,6 +440,8 @@ export default {
             await page.click('#disabledFormAction button')
             await page.waitForSelector('#modal h2')
 
+            await blurActiveElement(page)
+
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
         selector: '.fi-modal-window-ctn',
@@ -407,6 +456,8 @@ export default {
         before: async (page) => {
             await page.click('#modalIconColorAction button')
             await page.waitForSelector('#modal h2')
+
+            await blurActiveElement(page)
 
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
@@ -442,6 +493,8 @@ export default {
         before: async (page) => {
             await page.click('#modalAlignmentAction button')
             await page.waitForSelector('#modal h2')
+
+            await blurActiveElement(page)
 
             await new Promise((resolve) => setTimeout(resolve, 300))
         },
@@ -621,8 +674,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('#authorizationTooltipAction button')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'forms/fields/simple': {
@@ -1665,6 +1720,8 @@ export default {
             // Click the text color toolbar button to open the action modal.
             await page.click('#richEditorTextColors button[aria-label="Text color"]')
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
 
             // Click the select input to open the dropdown showing color options.
@@ -1702,7 +1759,7 @@ export default {
                 if (dropdown && container) {
                     const containerRect = container.getBoundingClientRect()
                     const dropdownRect = dropdown.getBoundingClientRect()
-                    container.style.paddingBottom = (dropdownRect.bottom - containerRect.bottom + 64) + 'px'
+                    container.style.paddingBottom = (dropdownRect.bottom - containerRect.bottom + 96) + 'px'
                 }
             })
             await new Promise((resolve) => setTimeout(resolve, 100))
@@ -1725,7 +1782,29 @@ export default {
 
             // Click the custom blocks toolbar button to open the side panel.
             await page.click('#richEditorCustomBlocks button[aria-label="Blocks"]')
+
+            // Move the mouse away so the button's "Blocks" tooltip cannot
+            // appear in the screenshot depending on hover timing.
+            await page.mouse.move(0, 0)
             await new Promise((resolve) => setTimeout(resolve, 500))
+        },
+    },
+    'forms/fields/rich-editor/custom-block-previews': {
+        url: 'forms/fields/rich-editor',
+        selector: '#richEditorCustomBlockPreviews',
+        viewport: {
+            width: 1920,
+            height: 1000,
+            deviceScaleFactor: 3,
+        },
+    },
+    'forms/fields/rich-editor/minimal-custom-block-controls': {
+        url: 'forms/fields/rich-editor',
+        selector: '#richEditorMinimalCustomBlockControls',
+        viewport: {
+            width: 1920,
+            height: 1000,
+            deviceScaleFactor: 3,
         },
     },
     'forms/fields/rich-editor/grouped-custom-blocks': {
@@ -1745,7 +1824,44 @@ export default {
 
             // Click the custom blocks toolbar button to open the side panel.
             await page.click('#richEditorGroupedCustomBlocks button[aria-label="Blocks"]')
+
+            // Move the mouse away so the button's "Blocks" tooltip cannot
+            // appear in the screenshot depending on hover timing.
+            await page.mouse.move(0, 0)
             await new Promise((resolve) => setTimeout(resolve, 500))
+        },
+    },
+    'forms/fields/rich-editor/custom-blocks-grid': {
+        url: 'forms/fields/rich-editor',
+        selector: '#richEditorCustomBlocksGrid',
+        viewport: {
+            width: 1920,
+            height: 640,
+            deviceScaleFactor: 3,
+        },
+    },
+    'forms/fields/rich-editor/searchable-custom-blocks-grid': {
+        url: 'forms/fields/rich-editor',
+        selector: '#richEditorSearchableCustomBlocksGrid',
+        viewport: {
+            width: 1920,
+            height: 900,
+            deviceScaleFactor: 3,
+        },
+        before: async (page) => {
+            await page.evaluate(() => {
+                document.querySelector('#richEditorSearchableCustomBlocksGrid').scrollIntoView()
+            })
+            await page.waitForSelector('#richEditorSearchableCustomBlocksGrid .tiptap.ProseMirror')
+            await page.type('#richEditorSearchableCustomBlocksGrid input[type="search"]', 'Media')
+            await page.waitForFunction(() => {
+                const panel = document.querySelector('#richEditorSearchableCustomBlocksGrid')
+                const labels = [...panel.querySelectorAll('.fi-fo-rich-editor-custom-block-btn')]
+                    .filter((block) => block.checkVisibility())
+                    .map((block) => block.textContent.trim())
+                return labels.length === 2 && labels.includes('Image gallery') && labels.includes('Video embed')
+            })
+            await page.mouse.move(0, 0)
         },
     },
     'forms/fields/rich-editor/floating-toolbar': {
@@ -1761,15 +1877,30 @@ export default {
             await page.evaluate(() => {
                 document.querySelector('#richEditorFloatingToolbar').scrollIntoView()
             })
-            await new Promise((resolve) => setTimeout(resolve, 2000))
 
-            // Click inside the editor to place cursor in the paragraph.
-            const editor = await page.$('#richEditorFloatingToolbar .tiptap.ProseMirror')
-            await editor.click()
+            // Wait for TipTap to initialize; the `.tiptap` element only exists
+            // once it has. A fixed sleep is not enough on a cold server.
+            const paragraph = await page.waitForSelector('#richEditorFloatingToolbar .tiptap.ProseMirror p')
+            await new Promise((resolve) => setTimeout(resolve, 500))
+
+            // Click to focus the editor, then select the paragraph text with a
+            // native DOM range, which ProseMirror syncs via `selectionchange`.
+            // A triple-click is unreliable here: it can select nothing
+            // depending on where it lands within the editor.
+            await paragraph.click()
             await new Promise((resolve) => setTimeout(resolve, 300))
 
-            // Triple-click to select the paragraph text, triggering the floating bubble menu.
-            await editor.click({ clickCount: 3 })
+            await page.evaluate(() => {
+                const paragraphElement = document.querySelector('#richEditorFloatingToolbar .tiptap.ProseMirror p')
+                const range = document.createRange()
+                range.selectNodeContents(paragraphElement)
+                const selection = window.getSelection()
+                selection.removeAllRanges()
+                selection.addRange(range)
+            })
+            await paragraph.dispose()
+
+            await page.waitForSelector('#richEditorFloatingToolbar .fi-fo-rich-editor-floating-toolbar', { visible: true })
             await new Promise((resolve) => setTimeout(resolve, 800))
 
             // Remove the focus outline ring from the editor wrapper and add bottom padding
@@ -2055,6 +2186,22 @@ export default {
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
+    'forms/fields/builder/grouped-blocks': {
+        url: 'forms/fields/builder',
+        selector: 'body',
+        viewport: {
+            width: 1152,
+            height: 400,
+            deviceScaleFactor: 3,
+        },
+        before: async (page) => {
+            await page.evaluate(() => document.querySelector('#builderGroupedBlocks').scrollIntoView())
+            await new Promise((resolve) => setTimeout(resolve, 500))
+            await page.click('#builderGroupedBlocks .fi-dropdown-trigger button')
+            await page.waitForSelector('#builderGroupedBlocks [role="group"][aria-label="Media"]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 500))
+        },
+    },
     'forms/fields/tags-input/simple': {
         url: 'forms/fields/tags-input',
         selector: '#tagsInput',
@@ -2203,6 +2350,15 @@ export default {
             deviceScaleFactor: 3,
         },
     },
+    'forms/fields/toggle-buttons/full-width': {
+        url: 'forms/fields/toggle-buttons',
+        selector: '#toggleButtonsFullWidth',
+        viewport: {
+            width: 1920,
+            height: 640,
+            deviceScaleFactor: 3,
+        },
+    },
     'forms/fields/toggle-buttons/grouped': {
         url: 'forms/fields/toggle-buttons',
         selector: '#toggleButtonsGrouped',
@@ -2251,8 +2407,19 @@ export default {
             // Hover over the "Published" button (label tag) to show its tooltip
             const labels = await page.$$('#toggleButtonsTooltips .fi-fo-toggle-buttons-btn-ctn label')
             if (labels.length > 2) await labels[2].hover()
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
+        },
+    },
+    'forms/fields/toggle-buttons/size': {
+        url: 'forms/fields/toggle-buttons',
+        selector: '#toggleButtonsSize',
+        viewport: {
+            width: 1920,
+            height: 640,
+            deviceScaleFactor: 3,
         },
     },
     'forms/fields/toggle-buttons/disabled-option': {
@@ -3077,8 +3244,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('#tooltips [x-tooltip]')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'infolists/entries/alignment': {
@@ -3369,9 +3538,15 @@ export default {
             deviceScaleFactor: 3,
         },
         before: async (page) => {
-            await page.click('#textCopyable .fi-in-text-item')
+            // The click handler is on the `.fi-copyable` span, which only
+            // spans the text itself, so clicking the center of the whole item
+            // would miss it.
+            await page.click('#textCopyable .fi-copyable')
 
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the copy message tooltip to be shown and let its
+            // position fully settle, so it is not captured mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         }
     },
     'infolists/entries/text/numeric': {
@@ -3420,8 +3595,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('#textDateTooltip [x-tooltip]')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'infolists/entries/text/markdown': {
@@ -3597,7 +3774,10 @@ export default {
         before: async (page) => {
             await page.click('#colorCopyable .fi-in-color-item')
 
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the copy message tooltip to be shown and let its
+            // position fully settle, so it is not captured mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'infolists/entries/code/simple': {
@@ -3752,6 +3932,14 @@ export default {
             height: 640,
             deviceScaleFactor: 3,
         },
+        before: async (page) => {
+            // Wait for the slide-over to be fully open, so it is not captured
+            // mid-position.
+            await page.waitForSelector('.fi-modal-window', { visible: true })
+
+            await blurActiveElement(page)
+            await new Promise((resolve) => setTimeout(resolve, 1000))
+        },
     },
     'notifications/positioning': {
         url: 'notifications?method=positioning',
@@ -3784,6 +3972,23 @@ export default {
         },
         crop: (image) => {
             return image.extract({ width: 1620, height: 1050, left: 1620, top: 0 })
+        },
+        before: async (page) => {
+            await page.click('.fi-user-menu button')
+
+            await new Promise((resolve) => setTimeout(resolve, 500))
+        },
+    },
+    'panels/navigation/user-menu-grouping': {
+        url: 'panels/navigation/user-menu-grouping',
+        selector: 'body',
+        viewport: {
+            width: 1080,
+            height: 720,
+            deviceScaleFactor: 3,
+        },
+        crop: (image) => {
+            return image.extract({ width: 1620, height: 1000, left: 1620, top: 0 })
         },
         before: async (page) => {
             await page.click('.fi-user-menu button')
@@ -3941,8 +4146,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('.fi-badge')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'panels/navigation/group': {
@@ -4110,8 +4317,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('#textTooltip .fi-sc-text')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'primes/icon/simple': {
@@ -4151,8 +4360,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('#iconTooltip .fi-sc-icon')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'primes/image/simple': {
@@ -4192,8 +4403,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('#imageTooltip .fi-sc-image')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'primes/unordered-list/simple': {
@@ -4221,6 +4434,27 @@ export default {
             width: 1080,
             height: 640,
             deviceScaleFactor: 3,
+        },
+    },
+    'tables/loading-skeleton': {
+        url: 'tables?table=loadingSkeleton',
+        selector: '#table',
+        viewport: {
+            width: 1080,
+            height: 640,
+            deviceScaleFactor: 3,
+        },
+        before: async (page) => {
+            await page.$eval('#table', (table) => {
+                table.scrollIntoView()
+
+                const content = table.querySelector('.fi-ta-content-ctn')
+
+                content.classList.add('fi-ta-content-loading')
+                content.setAttribute('aria-busy', 'true')
+            })
+
+            await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
     'tables/overview/columns': {
@@ -4401,7 +4635,10 @@ export default {
         before: async (page) => {
             await page.hover('[wire\\:key$="4.column.email_verified_at"] .fi-icon')
 
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'tables/columns/header-tooltips': {
@@ -4414,8 +4651,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('.fi-ta-header-cell-tooltip')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'tables/columns/alignment': {
@@ -4644,9 +4883,15 @@ export default {
             deviceScaleFactor: 3,
         },
         before: async (page) => {
-            await page.click('[wire\\:key$="4.column.email"] .fi-ta-text-item')
+            // The click handler is on the `.fi-copyable` span, which only
+            // spans the text itself, so clicking the center of the whole item
+            // would miss it.
+            await page.click('[wire\\:key$="4.column.email"] .fi-copyable')
 
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the copy message tooltip to be shown and let its
+            // position fully settle, so it is not captured mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'tables/columns/text/numeric': {
@@ -4695,8 +4940,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('.fi-ta-text [x-tooltip]')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'tables/columns/text/limit': {
@@ -4899,7 +5146,10 @@ export default {
         before: async (page) => {
             await page.click('[wire\\:key$="4.column.color"] .fi-ta-color-item')
 
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the `Color code copied` tooltip to be shown and let its
+            // position fully settle, so it is not captured mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'tables/columns/color/wrap': {
@@ -5228,6 +5478,20 @@ export default {
             }
         },
     },
+    'tables/filters/query-builder-grouped': {
+        url: 'tables?table=filtersQueryBuilderGrouped',
+        selector: 'body',
+        viewport: {
+            width: 1280,
+            height: 660,
+            deviceScaleFactor: 3,
+        },
+        before: async (page) => {
+            await page.click('.fi-fo-builder-block-picker .fi-dropdown-trigger button')
+            await page.waitForSelector('[role="group"][aria-label="Logic"]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 500))
+        },
+    },
     'tables/actions/simple': {
         url: 'tables?table=actions',
         selector: '#table',
@@ -5341,8 +5605,10 @@ export default {
         },
         before: async (page) => {
             await page.hover('.fi-dropdown-trigger')
-
-            await new Promise((resolve) => setTimeout(resolve, 500))
+            // Wait for the tooltip to be shown and let its position fully
+            // settle, so it is not captured missing or mid-positioning.
+            await page.waitForSelector('[data-tippy-root]', { visible: true })
+            await new Promise((resolve) => setTimeout(resolve, 800))
         },
     },
     'tables/layout/demo': {
@@ -5866,6 +6132,9 @@ export default {
         },
     },
     'widgets/chart/radar': {
+        // The canvas-drawn point labels rasterize with sub-pixel differences
+        // between runs, slightly above the default threshold.
+        visualDifferenceRatioThreshold: 0.002,
         url: 'widgets',
         selector: '#chartRadar',
         viewport: {
@@ -6405,6 +6674,8 @@ export default {
         before: async (page) => {
             await page.click('[wire\\:click*="mountAction(\'import\'"]')
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
@@ -6419,6 +6690,8 @@ export default {
         before: async (page) => {
             await page.click('[wire\\:click*="mountAction(\'export\'"]')
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
         crop: (image) => {
@@ -6503,6 +6776,8 @@ export default {
                 }
             }
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },
@@ -6847,6 +7122,18 @@ export default {
             await new Promise((resolve) => setTimeout(resolve, 1000))
         },
     },
+    'components/modal/eyebrow': {
+        url: 'components/modal',
+        selector: '[data-fi-modal-id="demo-modal-eyebrow"] .fi-modal-window',
+        selectorPadding: 32,
+        viewport: { width: 576, height: 500, deviceScaleFactor: 3 },
+        before: async (page) => {
+            await page.evaluate(() => {
+                window.dispatchEvent(new CustomEvent('open-modal', { detail: { id: 'demo-modal-eyebrow' } }))
+            })
+            await page.waitForSelector('[data-fi-modal-id="demo-modal-eyebrow"] .fi-modal-window', { visible: true })
+        },
+    },
     'components/link/sizes': {
         url: 'components/link',
         selector: '#linkSizes',
@@ -7064,6 +7351,24 @@ export default {
             return image.extract({ width: 600 * scale, height: 250 * scale, left: 0, top: 0 })
         },
     },
+    'tenancy/tenant-menu-grouping': {
+        url: 'tenant-menu-grouping/acme-inc',
+        selector: 'body',
+        viewport: {
+            width: 1440,
+            height: 900,
+            deviceScaleFactor: 3,
+        },
+        before: async (page) => {
+            await page.waitForSelector('.fi-tenant-menu-trigger')
+            await page.click('.fi-tenant-menu-trigger')
+            await new Promise((resolve) => setTimeout(resolve, 500))
+        },
+        crop: (image) => {
+            const scale = 3;
+            return image.extract({ width: 600 * scale, height: 470 * scale, left: 0, top: 0 })
+        },
+    },
     'panels/tenancy/registration': {
         url: 'tenancy/new',
         selector: 'body',
@@ -7192,8 +7497,73 @@ export default {
         before: async (page) => {
             const el = await page.$('#chartCustomFilters .fi-wi-chart-filter .fi-dropdown-trigger button')
             if (el) {
-                await el.scrollIntoView()
-                await el.click()
+                // Scroll the widget to a fixed position in the viewport. With
+                // a scroll-into-view-if-needed, the trigger can end up near
+                // the bottom edge of the viewport, and the dropdown panel
+                // flips above/below the trigger between runs.
+                await page.evaluate(() => {
+                    document.querySelector('#chartCustomFilters').scrollIntoView({ block: 'center', behavior: 'instant' })
+                })
+
+                // Wait for the chart canvas to render and the page's layout to
+                // stop changing before opening the dropdown. The widgets page
+                // loads its charts progressively, and a dropdown opened while
+                // the layout is still shifting is positioned differently
+                // between runs.
+                await page.waitForSelector('#chartCustomFilters canvas')
+
+                let previousPageHeight = 0
+
+                for (let attempt = 0; attempt < 20; attempt++) {
+                    const pageHeight = await page.evaluate(() => document.body.scrollHeight)
+
+                    if (pageHeight === previousPageHeight) {
+                        break
+                    }
+
+                    previousPageHeight = pageHeight
+                    await new Promise((resolve) => setTimeout(resolve, 500))
+                }
+
+                await new Promise((resolve) => setTimeout(resolve, 500))
+
+                // A click can be swallowed while the page's many chart widgets
+                // are still initializing, and if late-loading widgets have
+                // shifted the trigger near the bottom of the viewport, the
+                // dropdown panel flips above the trigger instead of below it.
+                // Position the trigger deterministically immediately before
+                // each click, and retry until the panel is open below it.
+                for (let attempt = 0; attempt < 5; attempt++) {
+                    await page.evaluate(() => {
+                        const trigger = document.querySelector('#chartCustomFilters .fi-wi-chart-filter .fi-dropdown-trigger')
+                        window.scrollTo(0, trigger.getBoundingClientRect().top + window.scrollY - 100)
+                    })
+
+                    await el.click()
+
+                    try {
+                        await page.waitForSelector('#chartCustomFilters .fi-dropdown-panel', { visible: true, timeout: 2000 })
+                    } catch {
+                        continue
+                    }
+
+                    const isPanelBelowTrigger = await page.evaluate(() => {
+                        const trigger = document.querySelector('#chartCustomFilters .fi-wi-chart-filter .fi-dropdown-trigger')
+                        const panel = document.querySelector('#chartCustomFilters .fi-dropdown-panel')
+
+                        return panel.getBoundingClientRect().top > trigger.getBoundingClientRect().top
+                    })
+
+                    if (isPanelBelowTrigger) {
+                        break
+                    }
+
+                    // Close the mispositioned panel and try again.
+                    await el.click()
+                    await new Promise((resolve) => setTimeout(resolve, 300))
+                }
+
+                await page.mouse.move(0, 0)
                 await new Promise((resolve) => setTimeout(resolve, 500))
             }
         },
@@ -7225,9 +7595,31 @@ export default {
             deviceScaleFactor: 3,
         },
         before: async (page) => {
+            // Scroll through the page to force lazy widgets to load, and wait
+            // for the layout to stop changing, so the dashboard behind the
+            // modal is always captured fully loaded.
+            let previousPageHeight = 0
+
+            for (let attempt = 0; attempt < 20; attempt++) {
+                await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+
+                const pageHeight = await page.evaluate(() => document.body.scrollHeight)
+
+                if (pageHeight === previousPageHeight) {
+                    break
+                }
+
+                previousPageHeight = pageHeight
+                await new Promise((resolve) => setTimeout(resolve, 500))
+            }
+
+            await page.evaluate(() => window.scrollTo(0, 0))
+            await new Promise((resolve) => setTimeout(resolve, 500))
+
             await page.click('[wire\\:click*="mountAction(\'filter\'"]')
             await page.waitForSelector('.fi-modal-window-ctn')
-            await new Promise((resolve) => setTimeout(resolve, 500))
+
+            await blurActiveElement(page)
         },
     },
     'panels/dashboard-column-spans': {
@@ -7272,6 +7664,8 @@ export default {
                 }
             }
             await page.waitForSelector('.fi-modal-window-ctn')
+
+            await blurActiveElement(page)
             await new Promise((resolve) => setTimeout(resolve, 500))
         },
     },

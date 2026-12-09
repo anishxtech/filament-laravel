@@ -39,7 +39,7 @@ class PostResource extends Resource
     {
         return $form
             ->components([
-                Forms\Components\TextInput::make('title')->required(),
+                Forms\Components\TextInput::make('title')->autofocus()->required(),
                 Forms\Components\MarkdownEditor::make('content'),
                 Forms\Components\Select::make('author_id')
                     ->relationship('author', 'name')
@@ -90,6 +90,8 @@ class PostResource extends Resource
     {
         return [
             'index' => Pages\ListPosts::route('/'),
+            'html-filter' => Pages\ListPostsWithHtmlFilter::route('/html-filter'),
+            'dynamic-tabs' => Pages\ListPostsWithDynamicTabs::route('/dynamic-tabs'),
             'create' => Pages\CreatePost::route('/create'),
             'view' => Pages\ViewPost::route('/{record}'),
             'edit' => Pages\EditPost::route('/{record}/edit'),

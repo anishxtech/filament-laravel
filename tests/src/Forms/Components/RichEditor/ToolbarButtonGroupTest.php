@@ -3,6 +3,7 @@
 use Filament\Forms\Components\RichEditor\RichEditorTool;
 use Filament\Forms\Components\RichEditor\ToolbarButtonGroup;
 use Filament\Tests\TestCase;
+use Illuminate\Support\HtmlString;
 
 uses(TestCase::class);
 
@@ -129,7 +130,7 @@ describe('`toEmbeddedHtml()` output', function (): void {
 
         expect($html)->toContain('fi-fo-rich-editor-dropdown-tool');
         expect($html)->toContain('fi-fo-rich-editor-dropdown-tool-menu');
-        expect($html)->toContain('aria-haspopup="menu"');
+        expect($html)->toContain('aria-orientation="horizontal"');
         expect($html)->toContain('Format');
     });
 
@@ -158,6 +159,21 @@ describe('`toEmbeddedHtml()` output', function (): void {
         $html = $group->toEmbeddedHtml();
 
         expect($html)->not->toContain('fi-fo-rich-editor-dropdown-tool-textual');
+    });
+
+    it('renders an `Htmlable` button label as text in the `aria-label` attribute', function (): void {
+        $boldTool = RichEditorTool::make('bold')
+            ->icon('heroicon-o-bold')
+            ->label(new HtmlString('<a href="https://example.com/?tab=" title="x x-init=window.labelScript=1 ">Q3 &amp; plan</a>'))
+            ->jsHandler('toggle()');
+
+        $html = ToolbarButtonGroup::make('Format', ['bold'])
+            ->resolve(['bold' => $boldTool])
+            ->toEmbeddedHtml();
+
+        expect($html)
+            ->toContain('aria-label="Q3 &amp; plan"')
+            ->not->toContain('aria-label="<a');
     });
 
     it('renders button labels in textual mode', function (): void {

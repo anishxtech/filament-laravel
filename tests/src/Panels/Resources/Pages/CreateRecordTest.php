@@ -5,18 +5,23 @@ use Filament\Forms\Components\Repeater;
 use Filament\Resources\Events\RecordCreated;
 use Filament\Resources\Events\RecordSaved;
 use Filament\Tests\Fixtures\Models\Post;
+use Filament\Tests\Fixtures\Models\Ticket;
+use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\Fixtures\Policies\TicketPolicy;
 use Filament\Tests\Fixtures\Resources\Posts\Pages\CreateAnotherPreservingDataPost;
 use Filament\Tests\Fixtures\Resources\Posts\Pages\CreateAnotherPreservingRepeaterPost;
 use Filament\Tests\Fixtures\Resources\Posts\Pages\CreateAnotherPreservingRepeaterWithDefaultPost;
 use Filament\Tests\Fixtures\Resources\Posts\Pages\CreatePost;
+use Filament\Tests\Fixtures\Resources\Posts\Pages\CreatePostWithTraitHooks;
 use Filament\Tests\Fixtures\Resources\Posts\PostResource;
 use Filament\Tests\Fixtures\Resources\TicketMessages\TicketMessageResource;
 use Filament\Tests\Fixtures\Resources\Tickets\Pages\CreateTicket;
 use Filament\Tests\Fixtures\Resources\Tickets\TicketResource;
 use Filament\Tests\Panels\Resources\TestCase;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 
@@ -125,6 +130,24 @@ it('can create another', function (): void {
 
     expect($record2)->not->toBeNull();
     expect($record2->tags)->toBe($newData2->tags);
+});
+
+it('dispatches `reset-schema-component-state` after `create another` so `autofocus()` fields refocus', function (): void {
+    $newData = Post::factory()->make();
+
+    $component = livewire(CreatePost::class)
+        ->fillForm([
+            'author_id' => $newData->author->getKey(),
+            'content' => $newData->content,
+            'tags' => $newData->tags,
+            'title' => $newData->title,
+            'rating' => $newData->rating,
+        ])
+        ->call('create', true)
+        ->assertHasNoFormErrors()
+        ->assertNoRedirect();
+
+    $component->assertDispatched('reset-schema-component-state', livewireId: $component->instance()->getId());
 });
 
 it('can create another and preserve data', function (): void {
@@ -391,7 +414,81 @@ it('re-authorizes create on Livewire updates after the initial mount', function 
     app()->bind(TicketPolicy::class . '::create', fn (): bool => true);
 });
 
-it('re-authorizes viewAny on Livewire updates after the initial mount of a create page', function (): void {
+it('blocks duplicate creation attempts while `$isCreating` after a successful creation', function (): void {
+    $component = livewire(CreateTicket::class)
+        ->call('create')
+        ->assertRedirect();
+
+    expect(Ticket::count())->toBe(1);
+
+    $component->call('create');
+
+    expect(Ticket::count())->toBe(1);
+});
+
+it('can reset `$isCreating` from the client to release the duplicate creation guard when the page is restored from the browser history cache', function (): void {
+    $component = livewire(CreateTicket::class)
+        ->call('create')
+        ->assertRedirect();
+
+    expect(Ticket::count())->toBe(1);
+
+    $component
+        ->set('isCreating', false)
+        ->call('create')
+        ->assertRedirect();
+
+    expect(Ticket::count())->toBe(2);
+});
+
+it('can create a record again in the browser after navigating back to a create page restored from the history cache', function (): void {
+    Artisan::call('filament:assets');
+
+    Ticket::query()->delete();
+
+    $this->actingAs(User::factory()->create());
+
+    visit(TicketResource::getUrl('create', panel: 'spa'))
+        ->click('[data-testid="create-ticket"]')
+        ->assertPathIsNot('/spa/tickets/create')
+        ->assertPathIs('/spa/tickets/*')
+        ->back()
+        ->assertPathIs('/spa/tickets/create')
+        ->click('[data-testid="create-ticket"]')
+        ->assertPathIsNot('/spa/tickets/create')
+        ->assertPathIs('/spa/tickets/*');
+
+    expect(Ticket::count())->toBe(2);
+});
+
+it('can create again after a creation is rolled back', function (string $page): void {
+    $newData = Post::factory()->make();
+
+    $component = livewire($page)
+        ->fillForm([
+            'author_id' => $newData->author->getKey(),
+            'content' => $newData->content,
+            'title' => $newData->title,
+            'rating' => $newData->rating,
+        ])
+        ->call('create');
+
+    expect(Post::count())->toBe(0);
+
+    $component
+        ->set('data.title', 'Accepted')
+        ->call('create')
+        ->assertHasNoFormErrors()
+        ->assertRedirect();
+
+    expect(Post::query()->sole())
+        ->title->toBe('Accepted');
+})->with([
+    'halted' => CreatePostWithRolledBackHalt::class,
+    'validation error' => CreatePostWithRolledBackValidationError::class,
+]);
+
+it('re-authorizes `viewAny()` on Livewire updates after the initial mount of a create page', function (): void {
     app()->bind(TicketPolicy::class . '::viewAny', fn (): bool => true);
 
     $component = livewire(CreateTicket::class);
@@ -404,3 +501,49 @@ it('re-authorizes viewAny on Livewire updates after the initial mount of a creat
 
     app()->bind(TicketPolicy::class . '::viewAny', fn (): bool => true);
 });
+
+it('calls trait lifecycle hooks alongside `CreateRecord` hooks', function (): void {
+    $newData = Post::factory()->make();
+
+    $page = livewire(CreatePostWithTraitHooks::class)
+        ->fillForm([
+            'author_id' => $newData->author->getKey(),
+            'content' => $newData->content,
+            'tags' => $newData->tags,
+            'title' => $newData->title,
+            'rating' => $newData->rating,
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect($page->instance())
+        ->lifecycleHookInvocations->toBe([
+            'beforeCreateTracksLifecycleHooks',
+            'afterCreate',
+            'afterCreateTracksLifecycleHooks',
+        ]);
+});
+
+class CreatePostWithRolledBackHalt extends CreatePost
+{
+    protected ?bool $hasDatabaseTransactions = true;
+
+    protected function afterCreate(): void
+    {
+        if ($this->getRecord()->title !== 'Accepted') {
+            $this->halt(shouldRollbackDatabaseTransaction: true);
+        }
+    }
+}
+
+class CreatePostWithRolledBackValidationError extends CreatePost
+{
+    protected ?bool $hasDatabaseTransactions = true;
+
+    protected function afterCreate(): void
+    {
+        if ($this->getRecord()->title !== 'Accepted') {
+            throw ValidationException::withMessages(['data.title' => 'Rejected.']);
+        }
+    }
+}

@@ -1,12 +1,13 @@
 ---
 title: Overview
 ---
-import Aside from "@components/Aside.astro"
-import AutoScreenshot from "@components/AutoScreenshot.astro"
 
 ## Changing the colors
 
 In the [configuration](../panel-configuration), you can easily change the colors that are used. Filament ships with 6 predefined colors that are used everywhere within the framework. They are customizable as follows:
+
+> [!WARNING]
+> The `colors()` method accepts trusted application configuration. Palette names, shade keys, and shade values are not sanitized for CSS and can inject additional declarations or rules into the global stylesheet if you pass unvalidated user content. Map user selections to application-defined palettes, or strictly validate user-controlled input before passing it to `colors()`, including values read from a database. See [color registration security](colors#customizing-the-default-colors).
 
 ```php
 use Filament\Panel;
@@ -29,7 +30,7 @@ public function panel(Panel $panel): Panel
 
 The `Filament\Support\Colors\Color` class contains color options for all [Tailwind CSS color palettes](https://tailwindcss.com/docs/customizing-colors).
 
-<AutoScreenshot name="panels/styling/colors" alt="Panel with custom colors" version="4.x" />
+<AutoScreenshot name="panels/styling/colors" alt="Panel with custom colors" />
 
 You can also pass in a function to `register()` which will only get called when the app is getting rendered. This is useful if you are calling `register()` from a service provider, and want to access objects like the currently authenticated user, which are initialized later in middleware.
 
@@ -87,7 +88,7 @@ public function panel(Panel $panel): Panel
 
 All [Google Fonts](https://fonts.google.com) are available to use.
 
-<AutoScreenshot name="panels/styling/font" alt="Panel with custom font" version="4.x" />
+<AutoScreenshot name="panels/styling/font" alt="Panel with custom font" />
 
 ### Changing the font provider
 
@@ -131,7 +132,7 @@ By default, this command will use NPM to install dependencies. If you want to us
 
 ```bash
 php artisan make:filament-theme --pm=bun
-````
+```
 
 This command will:
 
@@ -140,6 +141,12 @@ This command will:
 3. Attempt to automatically add the theme to your `vite.config.js` input array
 4. Attempt to automatically register `->viteTheme()` in your panel provider
 5. Offer to compile the theme with Vite
+
+You can use `--skip-install` if you want to install the required dependencies yourself, and `--skip-build` if you want to compile the theme later:
+
+```bash
+php artisan make:filament-theme admin --skip-install --skip-build
+```
 
 If the command cannot automatically configure your files (due to non-standard formatting), it will display manual instructions instead. In that case, follow these steps:
 
@@ -173,17 +180,15 @@ Then compile the theme with Vite:
 npm run build
 ```
 
-<Aside variant="info">
-    Check the command output for the exact file path (e.g., `admin/theme.css`), as it may vary depending on your panel's ID.
-</Aside>
+> [!NOTE]
+> Check the command output for the exact file path (e.g., `admin/theme.css`), as it may vary depending on your panel's ID.
 
 You can now customize the theme by editing the CSS file in `resources/css/filament`.
 
 ## Using Tailwind CSS classes in your Blade views or PHP files
 
-<Aside variant="warning">
-    **A custom theme is required to use Tailwind CSS classes in your own code.** Filament's default compiled stylesheet does not include arbitrary Tailwind classes - it only contains the styles needed for Filament's own UI components.
-</Aside>
+> [!WARNING]
+> **A custom theme is required to use Tailwind CSS classes in your own code.** Filament's default compiled stylesheet does not include arbitrary Tailwind classes - it only contains the styles needed for Filament's own UI components.
 
 If you want to use Tailwind CSS utility classes (like `text-primary-600`, `bg-gray-100`, `p-4`, etc.) in your own Blade views, Livewire components, or PHP files, **you must create a custom theme first**.
 
@@ -222,9 +227,13 @@ npm run build
 
 You can [learn more about the `@source` directive](https://tailwindcss.com/docs/detecting-classes-in-source-files#explicitly-registering-sources) in the Tailwind CSS documentation.
 
-## Disabling dark mode
+## Dark mode
 
-To disable dark mode switching, you can use the [configuration](../panel-configuration) file:
+By default, Filament allows users to switch between light and dark mode. The following sections cover how to customize this behavior.
+
+### Disabling dark mode
+
+To disable dark mode entirely, you can use the [configuration](../panel-configuration) file:
 
 ```php
 use Filament\Panel;
@@ -237,7 +246,42 @@ public function panel(Panel $panel): Panel
 }
 ```
 
-## Changing the default theme mode
+### Hiding the theme switcher
+
+By default, users can switch between light and dark mode using the theme switcher in the user menu. If you want to keep dark mode enabled but prevent users from manually switching (so that Filament follows the [default theme mode](#changing-the-default-theme-mode) or the user's system preference), you can hide the theme switcher using the `themeSwitcher(false)` method:
+
+```php
+use Filament\Panel;
+
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        // ...
+        ->themeSwitcher(false);
+}
+```
+
+> [!NOTE]
+> This is different from `darkMode(false)`, which disables dark mode altogether. `themeSwitcher(false)` keeps dark mode active but hides the switcher.
+
+### Forcing dark mode
+
+If you want to force the panel to always use dark mode, regardless of the user's preference, you can pass `isForced: true` to the `darkMode()` method. This also hides the theme switcher:
+
+```php
+use Filament\Panel;
+
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        // ...
+        ->darkMode(isForced: true);
+}
+```
+
+You can check this configuration with `$panel->isDarkModeForced()` or `Filament\Facades\Filament::isDarkModeForced()` for the current panel. This is distinct from `hasDarkMode()`, which checks whether dark mode is available, and does not indicate the user's selected theme.
+
+### Changing the default theme mode
 
 By default, Filament uses the user's system theme as the default mode. For example, if the user's computer is in dark mode, Filament will use dark mode by default. The system mode in Filament is reactive if the user changes their computer's mode. If you want to change the default mode to force light or dark mode, you can use the `defaultThemeMode()` method, passing `ThemeMode::Light` or `ThemeMode::Dark`:
 
@@ -270,7 +314,7 @@ public function panel(Panel $panel): Panel
 }
 ```
 
-<AutoScreenshot name="panels/styling/brand-name" alt="Panel with custom brand name" version="4.x" />
+<AutoScreenshot name="panels/styling/brand-name" alt="Panel with custom brand name" />
 
 To render an image instead, you can pass a URL to the `brandLogo()` method:
 
@@ -285,7 +329,7 @@ public function panel(Panel $panel): Panel
 }
 ```
 
-<AutoScreenshot name="panels/styling/brand-logo" alt="Panel with custom brand logo" version="4.x" />
+<AutoScreenshot name="panels/styling/brand-logo" alt="Panel with custom brand logo" />
 
 Alternatively, you may directly pass HTML to the `brandLogo()` method to render an inline SVG element for example:
 
@@ -341,3 +385,21 @@ public function panel(Panel $panel): Panel
         ->favicon(asset('images/favicon.png'));
 }
 ```
+
+## Making a panel more compact
+
+Data-heavy panels can be easier to scan when tables and controls use less space. The [Compact theme](https://filamentphp.com/plugins/filament-compact-theme) provides a ready-made option that reduces the spacing throughout a panel while preserving Filament's default mobile spacing. It can also be combined with the [Sharp](https://filamentphp.com/plugins/filament-sharp-theme), [Soft](https://filamentphp.com/plugins/filament-soft-theme), or [Noir](https://filamentphp.com/plugins/filament-noir-theme) themes if you want to change the visual style as well as the density.
+
+If you only need to make a few elements more compact, you can add targeted rules to your [custom theme](#creating-a-custom-theme) instead. For example, these rules reduce the vertical padding of table text cells and the padding of default-sized buttons on larger screens:
+
+```css
+.fi-ta-text:not(.fi-inline) {
+    @apply sm:py-2;
+}
+
+.fi-btn {
+    @apply sm:px-2.5 sm:py-1.5;
+}
+```
+
+Using the `sm` breakpoint keeps Filament's default spacing on smaller screens, where table rows are often presented as stacked content. You can target other elements in the same way using [CSS hook classes](css-hooks).

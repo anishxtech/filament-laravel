@@ -1,13 +1,42 @@
 <?php
 
+use Filament\Forms\Commands\FileGenerators\FormSchemaClassGenerator;
+use Filament\Tests\Fixtures\Models\Post;
+use Filament\Tests\Fixtures\Models\PostWithHiddenLocation;
 use Filament\Tests\TestCase;
 
 use function PHPUnit\Framework\assertFileExists;
 
-uses(TestCase::class)->group('commands');
+uses(TestCase::class)->group('serial');
 
 beforeEach(function (): void {
     $this->withoutMockingConsoleOutput();
+});
+
+it('reports binary columns that cannot be generated as schema components', function (): void {
+    $generator = app(FormSchemaClassGenerator::class, [
+        'fqn' => 'App\\Filament\\Schemas\\PostForm',
+        'modelFqn' => Post::class,
+    ]);
+
+    expect($generator->generate())
+        ->not->toContain("'location'");
+
+    expect($generator->getSkippedColumns())
+        ->toHaveKey('location');
+});
+
+it('does not report binary columns that are already `$hidden` on the model', function (): void {
+    $generator = app(FormSchemaClassGenerator::class, [
+        'fqn' => 'App\\Filament\\Schemas\\PostForm',
+        'modelFqn' => PostWithHiddenLocation::class,
+    ]);
+
+    expect($generator->generate())
+        ->not->toContain("'location'");
+
+    expect($generator->getSkippedColumns())
+        ->toBeEmpty();
 });
 
 it('can generate a form schema class', function (): void {

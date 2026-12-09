@@ -19,6 +19,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Enum;
 use Illuminate\Validation\Rules\In;
 use Illuminate\Validation\Rules\Unique;
+use Stringable;
 
 trait CanBeValidated
 {
@@ -180,6 +181,8 @@ trait CanBeValidated
                         ]) ?? $query;
                     }
 
+                    $query->useWritePdo();
+
                     if (! $query->exists()) {
                         $fail(__($component->getValidationMessages()['exists'] ?? 'validation.exists', ['attribute' => $component->getValidationAttribute()]));
                     }
@@ -208,8 +211,7 @@ trait CanBeValidated
 
             return function (string $attribute, mixed $value, Closure $fail) use ($column, $component, $modifyQueryUsing, $model): void {
                 $query = $model::query()
-                    ->where($column, $value)
-                    ->withoutGlobalScope(SoftDeletingScope::class);
+                    ->where($column, $value);
 
                 if ($modifyQueryUsing) {
                     $query = $component->evaluate($modifyQueryUsing, [
@@ -217,11 +219,13 @@ trait CanBeValidated
                     ]) ?? $query;
                 }
 
+                $query->useWritePdo();
+
                 if (! $query->exists()) {
                     $fail(__($component->getValidationMessages()['exists'] ?? 'validation.exists', ['attribute' => $component->getValidationAttribute()]));
                 }
             };
-        }, static fn (Field $component, ?string $model): bool => (bool) ($component->evaluate($model) ?? $model));
+        }, static fn (Field $component): bool => (bool) ($component->evaluate($model) ?? $component->getModel()));
 
         return $this;
     }
@@ -248,7 +252,7 @@ trait CanBeValidated
         if (! $condition) {
             $values = null;
         } elseif ($condition instanceof Closure) {
-            $values = fn (Component $component): array | Arrayable | string | Closure | null => $component->evaluate($condition) ? $values : null;
+            $values = fn (Component $component): array | Arrayable | string | null => $component->evaluate($condition) ? $component->evaluate($values) : null;
         }
 
         $this->inValidationRuleValues = $values;
@@ -460,6 +464,25 @@ trait CanBeValidated
         return $this;
     }
 
+    /**
+     * Rejects state that a text field cannot hold, such as arrays, booleans, and objects that are not `Stringable`.
+     * Unlike the `string` rule, numbers pass, as do backed enums, which are converted to their values before validation.
+     *
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
+    protected function textualState(bool | Closure $condition = true): static
+    {
+        $this->rule(static fn (Field $component): Closure => static function (string $attribute, mixed $value, Closure $fail) use ($component): void {
+            if (($value === null) || is_string($value) || is_int($value) || is_float($value) || ($value instanceof Stringable)) {
+                return;
+            }
+
+            $fail($component->getValidationMessages()['string'] ?? 'validation.string')->translate();
+        }, $condition);
+
+        return $this;
+    }
+
     public function ulid(bool | Closure $condition = true): static
     {
         $this->rule('ulid', $condition);
@@ -617,11 +640,13 @@ trait CanBeValidated
                     ]) ?? $query;
                 }
 
+                $query->useWritePdo();
+
                 if ($query->exists()) {
                     $fail(__($component->getValidationMessages()['unique'] ?? 'validation.unique', ['attribute' => $component->getValidationAttribute()]));
                 }
             };
-        }, fn (Field $component, ?string $model): bool => (bool) ($component->evaluate($model) ?? $model));
+        }, fn (Field $component): bool => (bool) ($component->evaluate($model) ?? $component->getModel()));
 
         return $this;
     }
@@ -693,8 +718,15 @@ trait CanBeValidated
                 }
 
                 if (is_array($rawState)) {
+                    $normalizeEnumValue = static fn (mixed $value): mixed => ($value instanceof BackedEnum) ? $value->value : $value;
+
+                    $rawState = array_map($normalizeEnumValue, $rawState);
+
                     $hasSiblingStateIntersections = collect($repeaterSiblingState)
-                        ->filter(fn (array $item): bool => filled(array_intersect(data_get($item, $componentItemStatePath, []), $rawState)))
+                        ->filter(fn (array $item): bool => filled(array_intersect(
+                            array_map($normalizeEnumValue, data_get($item, $componentItemStatePath, [])),
+                            $rawState,
+                        )))
                         ->isNotEmpty();
 
                     if (! $hasSiblingStateIntersections) {
@@ -883,11 +915,18 @@ trait CanBeValidated
             $rules[] = $rule;
         }
 
+        if (
+            $this->hasInValidationOnMultipleValues() &&
+            (! in_array('array', $rules, strict: true))
+        ) {
+            $rules[] = 'array';
+        }
+
         return $rules;
     }
 
     /**
-     * @param  array<string, array<string, string>>  $messages
+     * @param  array<string, string>  $messages
      */
     public function dehydrateValidationMessages(array &$messages): void
     {
