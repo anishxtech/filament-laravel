@@ -41,6 +41,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Livewire\Livewire;
+use PHPUnit\Framework\ExpectationFailedException;
 
 use function Filament\Tests\livewire;
 
@@ -2399,7 +2400,7 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make()
                     ->title('A notification')
-                    ->success()
+                    ->success(),
             );
     });
 
@@ -2417,7 +2418,7 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make()
                     ->title('A notification')
-                    ->success()
+                    ->success(),
             );
     });
 
@@ -2435,7 +2436,7 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make('notification_with_id')
                     ->title('A notification')
-                    ->success()
+                    ->success(),
             );
     });
 
@@ -2448,7 +2449,7 @@ describe('notifications', function (): void {
             ->callAction('two-notifications')
             ->assertNotified('First notification');
 
-        $this->expectException('PHPUnit\Framework\ExpectationFailedException');
+        $this->expectException(ExpectationFailedException::class);
         $this->expectExceptionMessage('A notification was not sent');
 
         livewire(Actions::class)
@@ -2467,7 +2468,7 @@ describe('notifications', function (): void {
             ->assertNotNotified(
                 Notification::make()
                     ->title('An incorrect notification')
-                    ->success()
+                    ->success(),
             );
 
         livewire(Actions::class)
@@ -2481,18 +2482,18 @@ describe('notifications', function (): void {
             ->assertNotNotified(
                 Notification::make()
                     ->title('A notification')
-                    ->success()
-            ))->toThrow('PHPUnit\Framework\ExpectationFailedException', 'The notification with the given configuration was sent');
+                    ->success(),
+            ))->toThrow(ExpectationFailedException::class, 'The notification with the given configuration was sent');
     });
 
     it('rejects `assertNotNotified()` when a matching notification title was sent', function (): void {
         expect(fn () => livewire(Actions::class)
             ->callAction('shows-notification-with-id')
-            ->assertNotNotified('A notification'))->toThrow('PHPUnit\Framework\ExpectationFailedException', 'The notification with the given title was sent');
+            ->assertNotNotified('A notification'))->toThrow(ExpectationFailedException::class, 'The notification with the given title was sent');
     });
 
     it('will raise an exception if a notification was not sent checking notification object', function (): void {
-        $this->expectException('PHPUnit\Framework\ExpectationFailedException');
+        $this->expectException(ExpectationFailedException::class);
         $this->expectExceptionMessage('A notification was not sent');
 
         livewire(Actions::class)
@@ -2500,12 +2501,12 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make()
                     ->title('A notification')
-                    ->success()
+                    ->success(),
             );
     });
 
     it('will raise an exception if a notification was not sent checking notification title', function (): void {
-        $this->expectException('PHPUnit\Framework\ExpectationFailedException');
+        $this->expectException(ExpectationFailedException::class);
         $this->expectExceptionMessage('A notification was not sent');
 
         livewire(Actions::class)
@@ -2514,7 +2515,7 @@ describe('notifications', function (): void {
     });
 
     it('will raise an exception if a notification was sent checking with a different notification title', function (): void {
-        $this->expectException('PHPUnit\Framework\ExpectationFailedException');
+        $this->expectException(ExpectationFailedException::class);
         $this->expectExceptionMessage('A notification was not sent');
 
         livewire(Actions::class)
@@ -2522,7 +2523,7 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make()
                     ->title('A different title')
-                    ->success()
+                    ->success(),
             );
     });
 
@@ -2532,10 +2533,10 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make()
                     ->title('A notification')
-                    ->success()
+                    ->success(),
             );
 
-        $this->expectException('PHPUnit\Framework\ExpectationFailedException');
+        $this->expectException(ExpectationFailedException::class);
         $this->expectExceptionMessage('A notification was not sent');
 
         livewire(Actions::class)
@@ -2543,7 +2544,7 @@ describe('notifications', function (): void {
             ->assertNotified(
                 Notification::make()
                     ->title('A notification')
-                    ->success()
+                    ->success(),
             );
     });
 });

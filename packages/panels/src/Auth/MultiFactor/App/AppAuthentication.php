@@ -214,7 +214,7 @@ class AppAuthentication implements MultiFactorAuthenticationProvider
             if (
                 ($lastAcceptedTimestamp === false)
                 || (($lastAcceptedTimestamp !== null) && ($timestamp <= $lastAcceptedTimestamp))
-                || (($lock !== null) && (! $lock->isOwnedByCurrentProcess()))
+                || (($lock instanceof Lock) && (! $lock->isOwnedByCurrentProcess()))
             ) {
                 return false;
             }
@@ -301,7 +301,7 @@ class AppAuthentication implements MultiFactorAuthenticationProvider
                 return false;
             }
 
-            if (($lock !== null) && (! $lock->isOwnedByCurrentProcess())) {
+            if (($lock instanceof Lock) && (! $lock->isOwnedByCurrentProcess())) {
                 return false;
             }
 

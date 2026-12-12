@@ -25,9 +25,9 @@ class ReplaceStringPanelParamWithPanelParamRector extends AbstractRector
             [
                 new CodeSample(
                     'Page::getRouteName(\'admin\');',
-                    'Page::getRouteName(Filament\Facades\Filament::getPanel(\'admin\'));'
+                    'Page::getRouteName(Filament\Facades\Filament::getPanel(\'admin\'));',
                 ),
-            ]
+            ],
         );
     }
 
@@ -44,6 +44,9 @@ class ReplaceStringPanelParamWithPanelParamRector extends AbstractRector
         return [StaticCall::class];
     }
 
+    /**
+     * @param  StaticCall  $node
+     */
     public function refactor(Node $node): ?Node
     {
         if ((! $node instanceof StaticCall) || (! $node->name instanceof Identifier) || $node->isFirstClassCallable()) {
@@ -91,7 +94,7 @@ class ReplaceStringPanelParamWithPanelParamRector extends AbstractRector
         $getPanelStaticCall = new StaticCall(
             new FullyQualified('Filament\Facades\Filament'),
             'getPanel',
-            [new Node\Arg($argument->value)]
+            [new Node\Arg($argument->value)],
         );
 
         // Replace only first argument...

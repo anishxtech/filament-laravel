@@ -71,7 +71,7 @@ class Type
         $this->getSearchResultsUsing(function (Select $component, ?string $search): array {
             $query = $this->getModel()::query();
 
-            if ($this->modifyOptionsQueryUsing) {
+            if ($this->modifyOptionsQueryUsing instanceof Closure) {
                 $query = $component->evaluate($this->modifyOptionsQueryUsing, [
                     'query' => $query,
                 ]) ?? $query;
@@ -118,7 +118,7 @@ class Type
             if ($this->hasOptionLabelFromRecordUsingCallback()) {
                 return $query
                     ->get()
-                    ->mapWithKeys(fn (Model $record) => [
+                    ->mapWithKeys(fn (Model $record): array => [
                         $record->{$keyName} => $this->getOptionLabelFromRecord($record),
                     ])
                     ->toArray();
@@ -148,7 +148,7 @@ class Type
 
             $query = $this->getModel()::query();
 
-            if ($this->modifyOptionsQueryUsing) {
+            if ($this->modifyOptionsQueryUsing instanceof Closure) {
                 $query = $component->evaluate($this->modifyOptionsQueryUsing, [
                     'query' => $query,
                 ]) ?? $query;
@@ -168,7 +168,7 @@ class Type
             if ($this->hasOptionLabelFromRecordUsingCallback()) {
                 return $query
                     ->get()
-                    ->mapWithKeys(fn (Model $record) => [
+                    ->mapWithKeys(fn (Model $record): array => [
                         $record->{$keyName} => $this->getOptionLabelFromRecord($record),
                     ])
                     ->toArray();
@@ -198,7 +198,7 @@ class Type
             // include a join (for example, through `modifyOptionsQueryUsing()`).
             $query->where($query->getModel()->getQualifiedKeyName(), $value);
 
-            if ($this->modifyOptionsQueryUsing) {
+            if ($this->modifyOptionsQueryUsing instanceof Closure) {
                 $query = $component->evaluate($this->modifyOptionsQueryUsing, [
                     'query' => $query,
                 ]) ?? $query;
@@ -318,7 +318,7 @@ class Type
 
     public function hasOptionLabelFromRecordUsingCallback(): bool
     {
-        return $this->getOptionLabelFromRecordUsing !== null;
+        return $this->getOptionLabelFromRecordUsing instanceof Closure;
     }
 
     public function getModifyKeySelectUsingCallback(): ?Closure

@@ -355,7 +355,7 @@ describe('rendering and authorization', function (): void {
 
             $actionGroup = $action->getGroup();
 
-            while ($actionGroup) {
+            while ($actionGroup instanceof ActionGroup) {
                 expect($actionGroup->getRecord(withDefault: false))->toBeNull();
 
                 $actionGroup = $actionGroup->getGroup();
@@ -2307,7 +2307,7 @@ class CustomTitlePostResource extends PostResource
 {
     public static function getRecordTitle(?Model $record): ?string
     {
-        return $record ? "Resource: {$record->getAttribute('title')}" : null;
+        return $record instanceof Model ? "Resource: {$record->getAttribute('title')}" : null;
     }
 }
 
@@ -2330,7 +2330,7 @@ class CustomTitleDepartmentResource extends AttributeTitleDepartmentResource
 {
     public static function getRecordTitle(?Model $record): ?string
     {
-        return $record ? "Resource: {$record->getAttribute('name')}" : null;
+        return $record instanceof Model ? "Resource: {$record->getAttribute('name')}" : null;
     }
 }
 

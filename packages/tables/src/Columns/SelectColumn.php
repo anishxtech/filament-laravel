@@ -412,7 +412,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
      */
     protected function resolveOptionLabel(bool $withDefault = true, ?array $options = null): ?string
     {
-        if (! $this->getOptionLabelUsing) {
+        if (! $this->getOptionLabelUsing instanceof Closure) {
             $state = $this->getState();
             $options ??= $this->getOptions();
 
@@ -480,7 +480,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
      */
     public function getOptionsSearchResults(string $search): array
     {
-        if (! $this->getOptionsSearchResultsUsing) {
+        if (! $this->getOptionsSearchResultsUsing instanceof Closure) {
             return [];
         }
 
@@ -513,7 +513,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
      */
     protected function transformOptionsForJs(array $options): array
     {
-        if (empty($options)) {
+        if ($options === []) {
             return [];
         }
 
@@ -555,7 +555,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
 
     public function hasOptionLabelFromRecordUsingCallback(): bool
     {
-        return $this->getOptionLabelFromRecordUsing !== null;
+        return $this->getOptionLabelFromRecordUsing instanceof Closure;
     }
 
     public function getOptionLabelFromRecord(Model $record): string
@@ -613,7 +613,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
 
         $this->options(static fn (SelectColumn $column): ?array => $column->getOptionsFromRelationship());
 
-        $this->getOptionLabelUsing(static fn (SelectColumn $column, Model $record, $state) => $column->getOptionLabelFromRelationship($record, $state));
+        $this->getOptionLabelUsing(static fn (SelectColumn $column, Model $record, $state): ?string => $column->getOptionLabelFromRelationship($record, $state));
 
         $this->rememberOptions();
 
@@ -629,7 +629,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
 
         $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
-        if ($this->modifyOptionsRelationshipQueryUsing) {
+        if ($this->modifyOptionsRelationshipQueryUsing instanceof Closure) {
             $relationshipQuery = $this->evaluate($this->modifyOptionsRelationshipQueryUsing, [
                 'query' => $relationshipQuery,
                 'search' => $search,
@@ -654,7 +654,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
         if ($this->hasOptionLabelFromRecordUsingCallback()) {
             return $relationshipQuery
                 ->get()
-                ->mapWithKeys(fn (Model $record) => [
+                ->mapWithKeys(fn (Model $record): array => [
                     $record->{Str::afterLast($qualifiedRelatedKeyName, '.')} => $this->getOptionLabelFromRecord($record),
                 ])
                 ->toArray();
@@ -698,7 +698,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
 
         $relationshipQuery = app(RelationshipJoiner::class)->prepareQueryForNoConstraints($relationship);
 
-        if ($this->modifyOptionsRelationshipQueryUsing) {
+        if ($this->modifyOptionsRelationshipQueryUsing instanceof Closure) {
             $relationshipQuery = $this->evaluate($this->modifyOptionsRelationshipQueryUsing, [
                 'query' => $relationshipQuery,
                 'search' => null,
@@ -718,7 +718,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
         if ($this->hasOptionLabelFromRecordUsingCallback()) {
             return $relationshipQuery
                 ->get()
-                ->mapWithKeys(fn (Model $record) => [
+                ->mapWithKeys(fn (Model $record): array => [
                     $record->{Str::afterLast($qualifiedRelatedKeyName, '.')} => $this->getOptionLabelFromRecord($record),
                 ])
                 ->toArray();
@@ -757,7 +757,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
 
         $relationship = app(RelationshipJoiner::class)->getRelationshipWithoutConstraints(fn () => $this->getOptionsRelationship());
 
-        $relatedRecord = $this->modifyOptionsRelationshipQueryUsing
+        $relatedRecord = $this->modifyOptionsRelationshipQueryUsing instanceof Closure
             ? null
             : $record->getRelationValue($this->getOptionsRelationshipName());
 
@@ -768,7 +768,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
 
             $relationshipQuery->where($this->getQualifiedRelatedKeyNameForOptionsRelationship($relationship), $state);
 
-            if ($this->modifyOptionsRelationshipQueryUsing) {
+            if ($this->modifyOptionsRelationshipQueryUsing instanceof Closure) {
                 $relationshipQuery = $this->evaluate($this->modifyOptionsRelationshipQueryUsing, [
                     'query' => $relationshipQuery,
                     'search' => null,
@@ -977,7 +977,7 @@ class SelectColumn extends Column implements Editable, HasEmbeddedView
             $relationshipName = $this->getOptionsRelationshipName();
 
             if (! array_key_exists($relationshipName, $query->getEagerLoads())) {
-                $query = $query->with($this->modifyOptionsRelationshipQueryUsing ? [$relationshipName => $this->modifyOptionsRelationshipQueryUsing] : [$relationshipName]);
+                $query = $query->with($this->modifyOptionsRelationshipQueryUsing instanceof Closure ? [$relationshipName => $this->modifyOptionsRelationshipQueryUsing] : [$relationshipName]);
             }
         }
 
