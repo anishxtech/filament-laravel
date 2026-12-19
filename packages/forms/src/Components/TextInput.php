@@ -252,7 +252,7 @@ class TextInput extends Field implements CanHaveNumericState, Contracts\CanBeLen
     /**
      * @return scalar | null
      */
-    public function getMaxValue()
+    public function getMaxValue(): mixed
     {
         return $this->evaluate($this->maxValue);
     }
@@ -260,7 +260,7 @@ class TextInput extends Field implements CanHaveNumericState, Contracts\CanBeLen
     /**
      * @return scalar | null
      */
-    public function getMinValue()
+    public function getMinValue(): mixed
     {
         return $this->evaluate($this->minValue);
     }
@@ -425,7 +425,7 @@ class TextInput extends Field implements CanHaveNumericState, Contracts\CanBeLen
                 'step' => $this->getStep(),
                 'type' => $type,
                 $this->applyStateBindingModifiers($isPasswordRevealable ? 'wire:model.fill' : 'wire:model') => $statePath,
-                'x-bind:type' => $isPasswordRevealable ? 'isPasswordRevealed ? \'text\' : \'password\'' : null,
+                'x-bind:type' => $isPasswordRevealable ? "isPasswordRevealed ? 'text' : 'password'" : null,
                 'x-mask' . ($mask instanceof RawJs ? ':dynamic' : '') => filled($mask) ? $mask : null,
             ], escape: false)
             ->class([

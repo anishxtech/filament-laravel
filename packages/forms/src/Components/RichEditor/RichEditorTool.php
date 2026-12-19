@@ -110,7 +110,7 @@ class RichEditorTool extends ViewComponent implements HasEmbeddedView
 
     public function action(string | Closure | null $action = null, string | Closure | null $arguments = null): static
     {
-        $this->jsHandler(fn (RichEditorTool $tool): string => 'mountToolAction(' . Js::from($tool->evaluate($action) ?? $tool->getName()) . ', { editorSelection, ...' . ($tool->evaluate($arguments) ?? '{}') . ' }, $el)');
+        $this->jsHandler(static fn (RichEditorTool $tool): string => 'mountToolAction(' . Js::from($tool->evaluate($action) ?? $tool->getName()) . ', { editorSelection, ...' . ($tool->evaluate($arguments) ?? '{}') . ' }, $el)');
 
         return $this;
     }
@@ -222,10 +222,10 @@ class RichEditorTool extends ViewComponent implements HasEmbeddedView
                 'type' => 'button',
                 'aria-label' => e(htmlable_to_text($label)),
                 'aria-pressed' => $this->isToggle() ? 'false' : null,
-                'x-bind:class' => '{ \'fi-active\': ' . ($this->hasActiveStyling() ? $activeJsExpression : 'false') . ' }',
+                'x-bind:class' => "{ 'fi-active': " . ($this->hasActiveStyling() ? $activeJsExpression : 'false') . ' }',
                 // Guard against the pre-init `undefined` (the TipTap editor loads asynchronously): Alpine
                 // preserves a falsy `aria-pressed` rather than removing it, so coerce to a valid token.
-                'x-bind:aria-pressed' => $this->isToggle() ? '(' . $activeJsExpression . ') ? \'true\' : \'false\'' : null,
+                'x-bind:aria-pressed' => $this->isToggle() ? '(' . $activeJsExpression . ") ? 'true' : 'false'" : null,
                 'x-bind:disabled' => $this->isDisabledWhenNotActive() ? '!(' . $activeJsExpression . ')' : null,
                 'x-on:click' => $this->getJsHandler(),
                 'x-tooltip' => (filled($label) && $isLabelHidden)

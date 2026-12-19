@@ -444,7 +444,7 @@ it('returns `null` from `getRelationship()` by default', function (): void {
     expect($action->getRelationship())->toBeNull();
 });
 
-it('only inherits a table relationship for records of the relationship\'s model', function (): void {
+it("only inherits a table relationship for records of the relationship's model", function (): void {
     $table = livewire(DepartmentsRelationManager::class, ['ownerRecord' => Ticket::factory()->create(), 'pageClass' => EditTicket::class])
         ->instance()
         ->getTable();
@@ -476,6 +476,9 @@ class CreateActionPostPolicy
 
 class EditPostWithRolledBackCreateAction extends EditPost
 {
+    /**
+     * @return array<CreateAction>
+     */
     protected function getHeaderActions(): array
     {
         return [

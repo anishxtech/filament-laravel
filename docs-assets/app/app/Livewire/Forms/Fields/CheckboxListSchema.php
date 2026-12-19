@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Livewire\Forms\Fields;
 
 use Filament\Forms\Components\CheckboxList;
@@ -8,6 +10,9 @@ use Illuminate\Support\HtmlString;
 
 class CheckboxListSchema
 {
+    /**
+     * @return array<Group>
+     */
     public static function schema(): array
     {
         return [

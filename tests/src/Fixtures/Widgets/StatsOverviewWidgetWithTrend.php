@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Filament\Tests\Fixtures\Widgets;
 
 use Filament\Support\Colors\Color;
@@ -15,6 +17,9 @@ class StatsOverviewWidgetWithTrend extends StatsOverviewWidget
 
     protected ?string $pollingInterval = null;
 
+    /**
+     * @return array<Stat>
+     */
     protected function getStats(): array
     {
         $isFalling = (bool) ($this->pageFilters['isFalling'] ?? false);

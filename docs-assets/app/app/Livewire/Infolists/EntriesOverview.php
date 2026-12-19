@@ -20,6 +20,7 @@ use Filament\Support\Enums\IconPosition;
 use Filament\Support\Enums\IconSize;
 use Filament\Support\Enums\TextSize;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\View\View;
 use Livewire\Component;
 
 class EntriesOverview extends Component implements HasSchemas
@@ -170,7 +171,7 @@ class EntriesOverview extends Component implements HasSchemas
                     [
                         'name' => 'Jane Smith',
                         'stars' => '5',
-                        'comment' => 'Best office chair I\'ve ever purchased! The lumbar support has helped my back pain significantly.',
+                        'comment' => "Best office chair I've ever purchased! The lumbar support has helped my back pain significantly.",
                     ],
                     [
                         'name' => 'Michael Johnson',
@@ -180,13 +181,13 @@ class EntriesOverview extends Component implements HasSchemas
                     [
                         'name' => 'Sarah Williams',
                         'stars' => '5',
-                        'comment' => 'Worth every penny! I\'m sitting comfortably for 8+ hours of work each day.',
+                        'comment' => "Worth every penny! I'm sitting comfortably for 8+ hours of work each day.",
                     ],
                 ],
             ]);
     }
 
-    public function render()
+    public function render(): View
     {
         return view('livewire.infolists.overview');
     }

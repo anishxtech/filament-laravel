@@ -12,7 +12,7 @@ use function Filament\Tests\livewire;
 uses(TestCase::class);
 
 describe('form and field existence', function (): void {
-    it('has a form with the default name \'form\'', function (): void {
+    it("has a form with the default name 'form'", function (): void {
         livewire(TestComponentWithForm::class)
             ->assertFormExists();
     });
@@ -194,6 +194,9 @@ class TestComponentWithMultipleForms extends Livewire
         $this->barForm->fill();
     }
 
+    /**
+     * @return array<int, string>
+     */
     protected function getForms(): array
     {
         return [
@@ -253,6 +256,9 @@ class TestComponentWithMultipleWizardForms extends Livewire
         $this->barForm->fill();
     }
 
+    /**
+     * @return array<int, string>
+     */
     protected function getForms(): array
     {
         return [
@@ -275,6 +281,9 @@ class TestComponentWithMultipleWizardForms extends Livewire
             ->statePath('barData');
     }
 
+    /**
+     * @return array<Wizard>
+     */
     protected function getSchemaForForms(): array
     {
         return [

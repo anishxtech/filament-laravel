@@ -49,7 +49,7 @@ class CheckTranslationsCommand extends Command implements PromptsForMissingInput
             new InputOption(
                 name: 'source',
                 mode: InputOption::VALUE_REQUIRED,
-                description: 'The directory containing the translations to check - either \'vendor\' or \'app\'',
+                description: "The directory containing the translations to check - either 'vendor' or 'app'",
                 default: 'vendor',
             ),
         ];
@@ -164,7 +164,7 @@ class CheckTranslationsCommand extends Command implements PromptsForMissingInput
                         }
                     })
                     ->filter(static fn ($keys): bool => count($keys['missing']) || count($keys['removed']))
-                    ->each(function ($keys, string $file): void {
+                    ->each(function (array $keys, string $file): void {
                         table(
                             [$file, ''],
                             [

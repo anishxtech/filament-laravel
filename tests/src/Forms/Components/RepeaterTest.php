@@ -54,6 +54,14 @@ beforeEach(function (): void {
 });
 
 describe('properties', function (): void {
+    it('preserves leading acronyms in the default add action label', function (): void {
+        $repeater = Repeater::make('keys')
+            ->label('API keys')
+            ->validationAttribute('credentials');
+
+        expect($repeater->getAddActionLabel())->toBe('Add to API keys');
+    });
+
     it('can set `addActionLabel()` with a string or `Closure`', function (): void {
         $repeater = Repeater::make('items')
             ->addActionLabel('Add new item');
@@ -394,6 +402,22 @@ describe('boolean properties', function (): void {
 
         expect($repeater->isReorderableWithButtons())->toBeTrue();
         expect($repeater->isReorderableWithDragAndDrop())->toBeFalse();
+    });
+
+    it('evaluates item restrictions against the cloned repeater', function (): void {
+        $isLocked = static fn (Repeater $component): bool => $component->getStatePath() === 'locked';
+        $repeater = Repeater::make('items')
+            ->disableItemCreation($isLocked)
+            ->disableItemDeletion($isLocked)
+            ->disableItemMovement($isLocked);
+
+        Schema::make(Livewire::make())->components([$repeater])->fill();
+
+        $clone = $repeater->getClone()->statePath('locked');
+
+        expect($clone->isAddable())->toBeFalse()
+            ->and($clone->isDeletable())->toBeFalse()
+            ->and($clone->isReorderable())->toBeFalse();
     });
 });
 
@@ -1904,6 +1928,19 @@ describe('item actions', function (): void {
             ->assertActionVisible($deleteAction2);
 
         $undoRepeaterFake();
+    });
+
+    it('describes shared item actions using the current repeater', function (): void {
+        $repeater = Repeater::make('people')->id('people');
+        $guests = Repeater::make('guests')->id('guests')
+            ->registerActions([$repeater->getActions(...)]);
+
+        Schema::make(Livewire::make())->components([$repeater, $guests])->fill();
+
+        foreach (['delete', 'clone', 'moveDown', 'moveUp'] as $name) {
+            expect($guests->getAction($name)(['item' => 'first'])->getExtraAttributes()['aria-describedby'])->toStartWith('guests-')
+                ->and($repeater->getAction($name)(['item' => 'first'])->getExtraAttributes()['aria-describedby'])->toStartWith('people-');
+        }
     });
 
     it('describes each item action with the position of its item', function (Closure $configureRepeater, bool $isNested): void {

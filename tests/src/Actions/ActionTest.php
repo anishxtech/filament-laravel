@@ -1865,7 +1865,7 @@ describe('mounted action restoration', function (): void {
             ->and($livewire->getSchema('mountedActionSchema1'))->toBeNull();
     })->with(['hidden', 'invisible', 'disabled', 'unauthorized', 'notification', 'tooltip'])->with(['missing', 'registered']);
 
-    it('sends the authorization notification before validating the action\'s `Form` component', function (): void {
+    it("sends the authorization notification before validating the action's `Form` component", function (): void {
         livewire(RestoredFormComponentActions::class)
             ->call('mountAction', 'secret', [], ['schemaComponent' => 'form.details'])
             ->assertNotified('Access revoked')
@@ -1931,11 +1931,11 @@ describe('mounted action restoration', function (): void {
     })->with([
         'restricted before the field update' => [['restriction' => 'unauthorized', 'mountedActions.0.data.value' => 'changed']],
         'restricted after the field update' => [['mountedActions.0.data.value' => 'changed', 'restriction' => 'unauthorized']],
-        'restricted by another property\'s update hook between field updates' => [['mountedActions.0.data.note' => 'changed', 'nextRestriction' => 'unauthorized', 'mountedActions.0.data.value' => 'changed']],
-        'restricted by an earlier field\'s update hook' => [['mountedActions.0.data.choice' => 'unauthorized', 'mountedActions.0.data.value' => 'changed']],
+        "restricted by another property's update hook between field updates" => [['mountedActions.0.data.note' => 'changed', 'nextRestriction' => 'unauthorized', 'mountedActions.0.data.value' => 'changed']],
+        "restricted by an earlier field's update hook" => [['mountedActions.0.data.choice' => 'unauthorized', 'mountedActions.0.data.value' => 'changed']],
     ]);
 
-    it('does not run modal field update hooks after the component\'s own update hook makes the action unavailable', function (string $component): void {
+    it("does not run modal field update hooks after the component's own update hook makes the action unavailable", function (string $component): void {
         livewire($component)
             ->mountAction('restricted')
             ->update(updates: [
@@ -1950,7 +1950,7 @@ describe('mounted action restoration', function (): void {
         '`updatedMountedActions0DataNote()`' => RestoredActionsWithUpdatedModalFieldHook::class,
     ]);
 
-    it('does not run modal field update hooks after the component\'s `updated()` hook makes the action unavailable between modal field updates', function (): void {
+    it("does not run modal field update hooks after the component's `updated()` hook makes the action unavailable between modal field updates", function (): void {
         livewire(RestoredActionsWithUpdatedHook::class)
             ->mountAction('restricted')
             ->update(updates: [
@@ -1962,7 +1962,7 @@ describe('mounted action restoration', function (): void {
             ->assertSet('mountedActions', []);
     });
 
-    it('checks the mounted actions once for all of a request\'s modal field updates', function (): void {
+    it("checks the mounted actions once for all of a request's modal field updates", function (): void {
         $component = livewire(RestoredActions::class)->mountAction('restricted');
 
         $countAuthorizationChecks = fn (array $data): int => $component
@@ -2357,7 +2357,7 @@ describe('actions mounted from a URL query parameter', function (): void {
 });
 
 describe('validation', function (): void {
-    it('can validate an action\'s data', function (): void {
+    it("can validate an action's data", function (): void {
         livewire(Actions::class)
             ->callAction('data', data: [
                 'payload' => null,
@@ -2820,6 +2820,28 @@ describe('unmounting actions', function (): void {
     });
 });
 describe('extra modal footer actions', function (): void {
+    it('keeps modal actions on their own parent when cloning after resolution', function (): void {
+        $first = Post::factory()->create();
+        $second = Post::factory()->create();
+        $parent = Action::make('parent')
+            ->livewire(new class extends Component {})
+            ->record($first)
+            ->registerModalActions([Action::make('registered')])
+            ->extraModalFooterActions([Action::make('footer'), ActionGroup::make([Action::make('grouped')])]);
+
+        $originals = $parent->getModalActions();
+        $clone = $parent->getClone()->record($second);
+
+        foreach (['registered', 'footer', 'grouped'] as $name) {
+            $child = $clone->getModalAction($name);
+
+            expect($child->getParentAction())->toBe($clone)
+                ->and($child->getRecord())->toBeSameModel($second)
+                ->and($originals[$name]->getParentAction())->toBe($parent)
+                ->and($originals[$name]->getRecord())->toBeSameModel($first);
+        }
+    });
+
     it('can mount an action that has a group in `extraModalFooterActions()`', function (): void {
         livewire(Actions::class)
             ->mountAction('withGroupedExtraActions')
@@ -2972,6 +2994,9 @@ class AuthorizationFeedbackUrlActions extends Actions
 
     public bool $shouldPostToUrl = false;
 
+    /**
+     * @return array<Action>
+     */
     protected function getHeaderActions(): array
     {
         return [$this->downloadAction()];
@@ -3032,6 +3057,9 @@ class RestoredActions extends Actions
         $this->getMountedAction(0)->mergeArguments($arguments);
     }
 
+    /**
+     * @return array<Action>
+     */
     protected function getHeaderActions(): array
     {
         return [
@@ -3162,6 +3190,9 @@ class RestoredFormComponentActions extends Component implements HasActions, HasS
 
 class ReplacedMountedActions extends Actions
 {
+    /**
+     * @return array<Action>
+     */
     protected function getHeaderActions(): array
     {
         return [
@@ -3191,6 +3222,9 @@ class FormLifecycleActions extends Actions
 {
     public array $observedState = [];
 
+    /**
+     * @return array<Action>
+     */
     protected function getHeaderActions(): array
     {
         return [
@@ -3316,6 +3350,9 @@ class MethodNamedActions extends Actions
 {
     public int $postId;
 
+    /**
+     * @return array<Action>
+     */
     protected function getHeaderActions(): array
     {
         return [
